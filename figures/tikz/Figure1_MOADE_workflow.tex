@@ -1,0 +1,114 @@
+\documentclass[tikz,border=4pt]{standalone}
+\input{figstyle}
+\input{figparts}
+\begin{document}
+\begin{tikzpicture}
+% ---------------- blocks ----------------
+\blockbox{B1}{0}{0}{cBlue}{fBlue}{solid}{1}{Encoding \& weights}
+\blockbox{B2}{4.75}{0}{cOrange}{fOrange}{solid}{2}{Learned $F_i$ and $CR_i$}
+\blockbox{B3}{9.5}{0}{cOrange}{fOrange}{solid}{3}{Operator selection}
+\blockbox{B4}{14.25}{0}{cBlue}{fBlue}{solid}{4}{Mutation \& crossover}
+\blockbox{B5}{14.25}{-4.9}{cGreen}{fGreen}{solid}{5}{Feasible decoder}
+\blockbox{B6}{9.5}{-4.9}{cGreen}{fGreen}{solid}{6}{Objectives}
+\blockbox{B7}{4.75}{-4.9}{cOrange}{fOrange}{solid}{7}{Replacement \& credit}
+\blockbox{B8}{0}{-4.9}{cPurple}{fPurple}{solid}{8}{External archive}
+
+% ---------------- 1: encoding and decomposition ----------------
+\partInit{B1}
+\begin{scope}[shift={($(B1.north west)+(0.17,0)$)}]
+  \coordinate (A) at (0.35,-3.2); \coordinate (Bv) at (1.85,-3.2); \coordinate (C) at (1.1,-1.95);
+  \draw[cInk,line width=0.6pt,fill=white] (A) -- (Bv) -- (C) -- cycle;
+  \foreach \i in {0,...,4}{\foreach \j in {0,...,4}{
+     \pgfmathtruncatemacro{\k}{4-\i-\j}
+     \ifnum\k>-1 \fill[cBlue!75] ({0.35+0.375*\i+0.1875*\j},{-3.2+0.3125*\j}) circle (1.3pt);\fi}}
+  \coordinate (L) at ({0.35+0.375*1+0.1875*2},{-3.2+0.3125*2});
+  \draw[cOrange,dashed,line width=0.6pt] (L) circle (0.33);
+  \fill[cOrange] (L) circle (2pt);
+  \node[tiny,anchor=west,align=left] at (2.0,-2.2) {weight vectors $\boldsymbol{\lambda}^i$};
+  \node[tiny,anchor=west,align=left,text=cOrange] at (2.0,-2.55) {neighbourhood $B(i)$};
+  \node[tiny,anchor=west,align=left] at (2.0,-2.95) {$N_P=40$ subproblems};
+\end{scope}
+
+% ---------------- 2: success-history memories ----------------
+\begin{scope}[shift={($(B2.north west)+(0.17,0)$)}]
+  \node[tiny] at (1.95,-0.78) {$\Delta$-weighted success history};
+  \draw[cInk,line width=0.5pt] (0.3,-1.95) -- (1.6,-1.95); \draw[cInk,line width=0.5pt] (2.25,-1.95) -- (3.55,-1.95);
+  \foreach \h [count=\i from 0] in {0.84,0.88,0.80,0.86,0.89}{\fill[cOrange!80] (0.35+\i*0.25,-1.95) rectangle ++(0.19,\h);}
+  \foreach \h [count=\i from 0] in {0.50,0.36,0.22,0.16,0.12}{\fill[cOrange!45] (2.3+\i*0.25,-1.95) rectangle ++(0.19,\h);}
+  \node[lab] at (0.95,-2.12) {$M_F$}; \node[lab] at (2.9,-2.12) {$M_{CR}$};
+  \draw[cInk,line width=0.5pt] (0.3,-3.12) -- (1.65,-3.12); \draw[cInk,line width=0.5pt] (2.2,-3.12) -- (3.6,-3.12);
+  \draw[cOrange,line width=1pt] plot[smooth,domain=0.3:1.65,samples=60] (\x,{-3.12+0.62/(1+((\x-1.1)/0.11)^2)});
+  \draw[cOrange,line width=1pt] plot[smooth,domain=2.2:3.6,samples=60] (\x,{-3.12+0.55*exp(-((\x-2.75)/0.22)^2/2)});
+  \fill[cInk] (1.2,-3.12) circle (1.8pt); \node[tiny,below=1pt] at (1.2,-3.12) {$F_i$};
+  \fill[cInk] (2.62,-3.12) circle (1.8pt); \node[tiny,below=1pt] at (2.62,-3.12) {$CR_i$};
+  \node[tiny] at (0.62,-2.48) {Cauchy}; \node[tiny] at (3.35,-2.48) {normal};
+\end{scope}
+
+% ---------------- 3: operator selection ----------------
+\begin{scope}[shift={($(B3.north west)+(0.17,0)$)}]
+  \fill[cBlue!35] (0.4,-1.18) rectangle (1.78,-0.92); \fill[cOrange!45] (1.78,-1.18) rectangle (3.5,-0.92);
+  \draw[cInk,line width=0.5pt] (0.4,-1.18) rectangle (3.5,-0.92);
+  \node[tiny] at (1.09,-1.05) {$p_1$}; \node[tiny] at (2.64,-1.05) {$p_2$};
+  \draw[-{Stealth[length=1.5mm]},cInk,line width=0.5pt] (1.09,-1.2) -- (1.0,-1.5);
+  \draw[-{Stealth[length=1.5mm]},cInk,line width=0.5pt] (2.64,-1.2) -- (2.75,-1.5);
+  % rand/1 sketch
+  \foreach \p in {(0.45,-1.7),(1.5,-1.65),(0.6,-2.45),(1.6,-2.4),(1.05,-2.15)}{\fill[cGrey!55] \p circle (1.4pt);}
+  \draw[cBlue,line width=0.9pt,-{Stealth[length=1.6mm]}] (0.55,-2.3) -- (1.55,-1.8);
+  \node[tiny,align=center] at (1.0,-2.82) {DE/rand/1\\[-2pt]\textit{exploration}};
+  % current-to-pbest sketch
+  \node[star,star points=5,star point ratio=2.3,fill=cOrange,minimum size=8pt,inner sep=0] (pb) at (2.8,-1.95) {};
+  \node[tiny,right=2pt] at (pb.east) {pbest};
+  \foreach \p in {(2.1,-1.65),(3.5,-1.7),(2.2,-2.45),(3.45,-2.4)}{\fill[cGrey!70] \p circle (1.4pt); \draw[cOrange,line width=0.6pt,-{Stealth[length=1.2mm]},shorten >=3pt] \p -- (pb);}
+  \node[tiny,align=center] at (2.8,-2.82) {current-to-pbest/1\\[-2pt]\textit{exploitation}};
+  \node[tiny] at (1.95,-3.32) {$p_k \propto$ mean credit $\Delta$ per trial};
+\end{scope}
+
+\partMutX{B4}
+\partDecoder{B5}
+\partObjectives{B6}
+
+% ---------------- 7: replacement and credit ----------------
+\begin{scope}[shift={($(B7.north west)+(0.17,0)$)}]
+  \coordinate (z) at (0.35,-2.8);
+  \draw[ax] (z) -- (2.55,-2.8) node[right,tiny] {$f_1$};
+  \draw[ax] (z) -- (0.35,-0.8) node[right,tiny] {$f_3$};
+  \node[tiny,below left=0pt] at (z) {$\mathbf{z}^\ast$};
+  \foreach \a in {18,32,62,76}{\draw[cInk!30,line width=0.5pt] (z) -- ++(\a:1.95);}
+  \draw[cOrange,line width=0.9pt] (z) -- ++(45:2.45) node[pos=1,above,tiny] {$\boldsymbol{\lambda}^j$};
+  \coordinate (P) at ($(z)+(1.4,1.4)$); \coordinate (U) at ($(z)+(0.8,0.8)$);
+  \draw[cInk!60,dashed,line width=0.5pt] ($(P)+(0,0.6)$) -- (P) -- ($(P)+(0.75,0)$);
+  \draw[cOrange!80,dashed,line width=0.5pt] ($(U)+(0,1.0)$) -- (U) -- ($(U)+(1.2,0)$);
+  \fill[cInk] (P) circle (2pt); \node[tiny,above left=0pt] at (P) {$\mathbf{x}_j$};
+  \fill[cOrange] (U) circle (2pt); \node[tiny,left=1pt] at (U) {$\mathbf{u}_i$};
+  \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]},cOrange,line width=0.7pt] ($(U)+(0.22,-0.22)$) -- ($(P)+(0.22,-0.22)$) node[midway,below right=-1pt,tiny,text=cOrange] {$\Delta$};
+  \node[circle,fill=cOrange,text=white,minimum size=0.82cm,inner sep=0,font=\small] (D) at (3.25,-1.75) {$\Delta_i$};
+  \node[tiny,align=center] at (3.25,-2.42) {credit\\[-2pt]signal};
+  \draw[-{Stealth[length=1.4mm]},cOrange,line width=0.7pt] ($(P)+(0.5,0.05)$) -- (D.west);
+  \node[tiny] at (1.95,-3.33) {replace $\le 2$ neighbours whose $g$ decreases};
+\end{scope}
+
+\partArchive{B8}{1}
+
+% ---------------- flow ----------------
+\draw[flow] (B1.east) -- (B2.west);
+\draw[flow] (B2.east) -- (B3.west);
+\draw[flow] (B3.east) -- (B4.west);
+\draw[flow] (B4.south) -- node[right,lab]{$\mathbf{u}_i$} (B5.north);
+\draw[flow] (B5.west) -- (B6.east);
+\draw[flow] (B6.west) -- (B7.east);
+\draw[flow] (B7.west) -- (B8.east);
+\draw[flow] ($(B8.north)+(0.9,0)$) |- ($(B2.south)+(-1.5,-0.62)$) node[pos=0.72,above,lab] {$g<G$: next generation} -- ($(B2.south)+(-1.5,0)$);
+\draw[flow] (B8.south) -- ++(0,-0.55) node[below,lab] {$g=G$: return Pareto archive};
+% credit feedback
+\draw[fb] ($(B7.north)+(0.3,0)$) -- node[pos=0.5,left=2pt,lab,text=cOrange,align=right] {update\\ $M_F, M_{CR}$} ($(B2.south)+(0.3,0)$);
+\draw[fb] ($(B7.north east)+(-0.25,0)$) -- node[pos=0.8,right=4pt,lab,text=cOrange] {update $p_1, p_2$} ($(B3.south west)+(0.6,0)$);
+
+% ---------------- legend ----------------
+\begin{scope}[shift={(5.4,-9.15)}]
+  \draw[flow] (0,0) -- (0.7,0); \node[lab,anchor=west] at (0.8,0) {data flow};
+  \draw[fb] (2.5,0) -- (3.2,0); \node[lab,anchor=west] at (3.3,0) {credit feedback $\Delta_i$};
+  \foreach \c/\f/\t [count=\i from 0] in {cBlue/fBlue/search,cOrange/fOrange/adaptation,cGreen/fGreen/decoding,cPurple/fPurple/archive}{
+    \draw[\c,fill=\f,line width=0.8pt] (6.3+\i*2.2,-0.13) rectangle ++(0.26,0.26); \node[lab,anchor=west] at (6.6+\i*2.2,0) {\t};}
+\end{scope}
+\end{tikzpicture}
+\end{document}

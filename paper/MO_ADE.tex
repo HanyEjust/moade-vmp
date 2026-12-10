@@ -1,0 +1,1456 @@
+\documentclass[preprint,12pt]{elsarticle}
+
+% --- Encoding and fonts
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+% --- Math
+\usepackage{amsmath,amssymb}
+% --- Tables and floats
+\usepackage{graphicx}
+\graphicspath{{../figures/}}
+\usepackage{booktabs,tabularx,array,makecell}
+\usepackage{ragged2e}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=black,filecolor=black}
+\usepackage[table]{xcolor}
+\definecolor{fBlueT}{HTML}{EAF1FA}
+
+\setlength{\textfloatsep}{10pt plus 2pt minus 4pt}
+\setlength{\intextsep}{10pt plus 2pt minus 4pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{4pt}
+\floatplacement{figure}{htbp}
+\floatplacement{table}{htbp}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\renewcommand\theadalign{l}
+\renewcommand\cellalign{tl}
+
+\newcommand{\add}[1]{{#1}}
+\newcommand{\rev}[1]{{#1}}
+
+\journal{Sustainable Computing: Informatics and Systems}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{\textbf{MO-ADE:} Improvement-Credited Adaptive Differential Evolution for Multi-Objective Virtual Machine Placement in Heterogeneous Cloud Data Centers
+}
+
+\author[inst1]{Sara AbdElhalim}
+\ead{PG_169444@f-eng.tanta.edu.eg}
+
+\author[inst1]{Mohamed Arafa}
+\ead{M.Arafa@f-eng.tanta.edu.eg}
+
+\author[inst1]{Hany El-Ghaish\corref{cor1}}
+\ead{hany_elghaish@f.eng.tanta.edu.eg}
+
+\cortext[cor1]{Corresponding author}
+
+\affiliation[inst1]{
+    organization={Department of Computer and Automatic Control, Faculty of Engineering, Tanta University},
+    city={Tanta},
+    country={Egypt}
+}
+
+\begin{abstract}
+{Virtual Machine Placement (VMP) in large heterogeneous cloud data centers is a strongly NP-hard problem with conflicting objectives and thousands of decision variables. Adaptive differential evolution (DE) tunes its control parameters from fitness improvements, a signal that multi-objective search lacks when a trial is neither better nor worse than its parent. This paper proposes \textbf{MO-ADE}, which decomposes the problem into normalised Tchebycheff subproblems and uses the improvement a trial achieves on its neighbouring subproblems as one credit signal. That signal weights the success-history memories of the scaling factor and crossover rate, scores the choice between two mutation operators, and selects a subproblem-specific guide. A dual-segment random-key encoding with a repair decoder keeps every placement capacity-feasible, and an external archive returns the trade-off between power, CPU--memory imbalance and active servers. On $300$ instances with $100$--$2{,}000$ VMs on $500$ servers, MO-ADE attains the highest mean hypervolume (1.0379) and lowest IGD of six methods, beating MOEA/D-DE (1.0194) on 220 of $300$ instances and MODE, MOGWO, NSGA-II and power-aware best-fit decreasing (PABFD) at every scale. Its archive dominates the PABFD placement on all three objectives in 282 instances, with up to 20.6\% less power and 41\% fewer servers. An ablation attributes the gain to decomposition-guided acceptance and feedback-driven parameter adaptation; random keys through the same decoder reach under 12\% of MO-ADE's hypervolume; and the results hold on bimodal and heavy-tailed workloads and up to $8{,}000$ VMs. The front also offers placements with several times lower overload exposure under demand fluctuation.
+\par}
+\end{abstract}
+
+\begin{highlights}
+\item Adaptive DE for VM placement credited by subproblem improvement
+\item Best hypervolume and IGD of six methods on 300 instances, 100--2,000 VMs
+\item Dominates PABFD on power, imbalance and server count in most instances
+\item Ablation, decoder, locality, runtime and robustness analyses included
+\item Holds on bimodal and heavy-tailed workloads and up to 8,000 VMs
+\end{highlights}
+
+\begin{keyword}
+
+Virtual Machine Placement, Multi-Objective Optimization, Adaptive Differential Evolution, Decomposition, Cloud Data Centers, Resource Imbalance, Energy Efficiency.
+
+\end{keyword}
+
+\end{frontmatter}
+
+%% \linenumbers
+\section{Introduction}
+\label{sec:introduction}
+
+Cloud computing provides scalable and on-demand access to computational, memory, storage, and networking resources, making efficient resource management a central concern in modern cloud data centers \cite{Armbrust2010,Buyya2009,Zhang2010}. Virtual Machine Placement (VMP) determines how virtual machines (VMs) are mapped onto physical machines (PMs), directly affecting server consolidation, multi-resource balance, electrical power consumption, and overall operational efficiency \cite{Beloglazov2012,Buyya2010}. Inefficient placement frequently leads to resource fragmentation, underutilized active servers, unnecessary server activation, and elevated baseline power draw. Conversely, overly aggressive consolidation without accounting for multi-dimensional demand profiles may produce severe resource imbalance or violate physical capacity limits \cite{Beloglazov2012,Calheiros2011}.
+
+VMP is a strongly NP-hard, constrained combinatorial optimization problem because allocation decisions are discrete and must simultaneously satisfy multiple hardware capacities; it generalises multi-dimensional bin packing. In heterogeneous data centers, PMs differ in their CPU and memory capacities as well as their idle-to-peak power profiles, while VMs exhibit diverse resource demands. Consequently, improving the utilization of a single resource dimension does not necessarily yield a balanced or energy-efficient placement, nor does minimizing active server count alone guarantee minimum power consumption. Effective VMP therefore requires a multi-objective optimization formulation capable of capturing the inherent trade-offs among total power consumption, multi-resource residual imbalance, and active PM count without relying on arbitrary a priori scalarization weights.
+
+Conventional heuristic methods, such as First-Fit Decreasing (FFD) and Power-Aware Best-Fit Decreasing (PABFD), remain attractive due to their simplicity and low computational overhead \cite{Beloglazov2012}. However, their greedy, rule-based decisions explore only a single deterministic trajectory and cannot uncover diverse Pareto-optimal trade-offs across complex search spaces. Multi-objective evolutionary algorithms (MOEAs), such as NSGA-II \cite{Deb2002}, the decomposition-based MOEA/D \cite{zhang2007moea,li2009moeaddde} and multi-objective differential evolution (MODE), provide a natural mechanism for approximating the Pareto front in combinatorial allocation problems \cite{Ferdaus2014,Xiao2013,xu2010multi}. Nevertheless, the performance of differential evolution (DE) \cite{storn1997differential,Das2011} depends strongly on its scaling factor ($F$), crossover rate ($CR$), and mutation strategy. Fixed parameter settings and single-operator schemes that perform adequately at small problem dimensions often suffer from premature convergence or loss of Pareto diversity as the search space expands \cite{qin2009differential,Zaharie2009control}. Although self-adaptive DE variants such as JADE, SaDE, and SHADE demonstrate the benefits of dynamic parameter and strategy adaptation in continuous optimization \cite{JADE2009,qin2009differential,SHADE2013}, they adapt to a scalar fitness improvement, which a multi-objective search does not provide. Transferring them to large-scale VMP therefore raises a question that the single-objective literature does not answer: what signal should credit a parameter value or an operator when a trial is neither better nor worse in the scalar sense, and when its objective vector is produced by a repair decoder rather than by the variation operator alone.
+
+Existing VMP studies have explored energy-aware consolidation, resource-balanced placement, and evolutionary solvers \cite{Beloglazov2012,Ferdaus2014,Xiao2013,mahmoodabadi2024approximation,feng2025novel,wei2025energy,montazerin2025enhancing}, including DE-based formulations \cite{kollu2018energy,qasim2022docead}. The specific limitation this paper addresses is the following: DE-based multi-objective VMP solvers typically either run with fixed control parameters and a single operator, or accept a trial only against its own parent through Pareto dominance. The first leaves the search without a mechanism to re-tune itself as the decision dimension grows from hundreds to thousands; the second gives a mutually non-dominated trial no direction, so selection pressure toward consolidated, low-power placements is weak and the returned front is sparse. Our preliminary experiments with parent-only acceptance showed exactly that sparsity; this paper identifies the cause and removes it.
+
+To address this limitation, this paper proposes \textbf{MO-ADE}, a Multi-Objective Adaptive Differential Evolution framework for large-scale heterogeneous VMP. MO-ADE decomposes the tri-objective problem into Tchebycheff subproblems and uses the improvement a trial achieves on them as a single credit signal for adapting its control parameters, its mutation operator and its survivor selection; a feasibility-preserving decoder makes every candidate a capacity-feasible placement, and an external archive returns the trade-off between total power consumption ($f_1$), multi-resource residual imbalance ($f_2$), and active PM count ($f_3$). This work extends our earlier single-objective study~\cite{abdelhalim2026jer} to Pareto optimisation with feedback-driven parameter control. The main contributions are:
+
+\begin{enumerate}
+    \item \textbf{Improvement-based credit assignment.} The credit of a trial is its total decrease in Tchebycheff value on the neighbouring subproblems; this single signal adapts $F$ and $CR$, selects the mutation operator and chooses the $p$-best guide, even when trial and parent are mutually non-dominated.
+
+    \item \textbf{Decomposition-guided acceptance.} Replacing parent-only Pareto acceptance with neighbourhood replacement is the largest single effect in the ablation, raising hypervolume from $0.528$ to $0.780$ and front size from $13$--$25$ to $24$--$36$ solutions.
+
+    \item \textbf{Feasibility-preserving decoder.} A $2N$ random-key encoding with two-tier repair guarantees capacity-feasible placements; the encoding is shown to be local in objective space, and the decoder alone reaches less than $12\%$ of MO-ADE's hypervolume.
+
+    \item \textbf{Large-scale, reproducible evaluation.} On $300$ instances ($100$--$2{,}000$ VMs, $500$ PMs) and up to $8{,}000$ VMs, MO-ADE attains the best hypervolume and IGD among six methods, beating MOEA/D-DE on $220$ of $300$ instances and MOGWO, NSGA-II, MODE and PABFD at every scale, and dominates PABFD in $282$ of $300$ instances with up to $20.6\%$ less power. Code and data are publicly released.
+\end{enumerate}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:related_work} reviews related work on heuristic and evolutionary VMP. Section~\ref{sec:motivation} motivates the proposed design. Section~\ref{sec:method} details the \textbf{MO-ADE} framework, the feasibility-preserving decoder, and its worst-case computational complexity. Section~\ref{sec:formulation} formulates the heterogeneous data center system model and the tri-objective VMP problem. Section~\ref{sec:experiments} describes the experimental setup, benchmark results across $100$--$2{,}000$~VMs, the supplementary experiments, and statistical analyses. Section~\ref{subsec:limitations} discusses threats to validity and limitations, and Section~\ref{sec:conclusion} concludes the paper.
+%------------------------------
+\section{Related Work}
+\label{sec:related_work}
+
+Virtual Machine Placement (VMP) has been investigated using a variety
+of heuristic, metaheuristic, and multi-objective evolutionary methods.
+These approaches differ in their optimization objectives, resource
+models, solution representations, constraint-handling mechanisms,
+and experimental settings. This section reviews representative work
+relevant to \textbf{MO-ADE}, with particular emphasis on energy-aware
+placement, multi-resource optimization, Differential Evolution (DE),
+decomposition-based multi-objective search, and adaptive search mechanisms.
+
+\subsection{Heuristic and Metaheuristic Approaches for VMP}
+\label{subsec:heuristic_metaheuristic_vmp}
+
+Heuristic methods are widely used for VM allocation and consolidation
+because they can produce placement decisions with relatively low
+computational overhead. First-Fit, Best-Fit, and power-aware variants
+such as Power-Aware Best-Fit Decreasing (PABFD) use predefined rules
+to select suitable physical machines (PMs). Energy-aware consolidation
+research has demonstrated the importance of placement decisions in
+reducing server utilization costs and improving the efficiency of cloud
+data centers \cite{Beloglazov2012}.
+
+Xiao et al. \cite{Xiao2013} investigated dynamic resource allocation
+using virtualization and introduced a skewness measure to characterize
+uneven multidimensional resource utilization. Their approach considers
+resource imbalance together with server utilization and energy
+efficiency, establishing an important basis for distinguishing
+overall resource balance from single-resource optimization.
+
+Metaheuristic methods provide alternative search mechanisms for
+exploring candidate VM placements across larger solution spaces.
+Ferdaus et al. \cite{Ferdaus2014} proposed an ant-colony-based VM
+consolidation approach that considers resource balance across CPU,
+memory, and network I/O with the objectives of reducing power
+consumption and resource wastage, illustrating how population-based
+search can be combined with multi-resource balancing criteria.
+
+More recent metaheuristic research has explored alternative search
+strategies and workload settings. Feng et al. \cite{feng2025novel}
+proposed Adaptive Boundary Grey Wolf Optimization (ABGWO) to minimize
+active physical servers on Azure Trace workloads. Wei et al.
+\cite{wei2025energy} formulated a bi-objective VMP problem involving
+power consumption and multidimensional resource utilization using an
+improved decomposition-based multi-objective evolutionary algorithm.
+Alongside classical Pareto-based methods such as NSGA-II \cite{Deb2002},
+these studies address related placement goals while differing in
+search operators, objective formulations, and evaluation protocols.
+More recent multi-objective placement methods include the Cauchy particle swarm optimiser of Liu et al.~\cite{liu2025cpso}, which jointly considers energy, resource utilisation, load balance and robustness; the network-, cost- and renewable-aware ant colony optimiser of Baydoun and Zekri~\cite{baydoun2025ncra} for geographically distributed data centres; and the multi-objective adaptive large neighbourhood search of {\"O}z and Altunta{\c s}~\cite{oz2026alns}, reported to outperform SPEA2 and NSGA-II on legacy and modern server configurations. Learning-based placement has advanced in parallel: Alex et al.~\cite{alex2025carbon} combine deep Q-networks with VM clustering for carbon-aware, SLA-compliant placement, and Kahil et al.~\cite{kahil2025rl} review reinforcement learning for data-centre energy efficiency. Such policies are learned across many placement decisions, whereas the adaptation in MO-ADE operates within a single optimisation run and needs no training data. Because the multi-objective grey wolf optimiser \cite{mirjalili2016mogwo} and MOEA/D-DE \cite{li2009moeaddde} are the generic engines behind these two recent lines of work, both are included as baselines in Section~\ref{sec:experiments}.
+
+\subsection{Energy-Aware and Multi-Resource VMP}
+\label{subsec:energy_multiresource_vmp}
+
+Power consumption and resource utilization are closely coupled in
+heterogeneous data centers. Energy-aware consolidation aims to lower
+server power draw while maintaining feasible allocations and sufficient
+resource headroom \cite{Beloglazov2012}. However, active PM count,
+resource wastage, and power consumption capture distinct operational
+aspects: reducing active PMs alone does not necessarily minimize
+utilization-dependent power draw, and high utilization along one
+resource dimension does not prevent fragmentation or imbalance along
+another.
+
+Multidimensional resource balance has therefore received sustained
+attention. Xiao et al. \cite{Xiao2013} addressed imbalance via
+skewness, Ferdaus et al. \cite{Ferdaus2014} incorporated multi-resource
+wastage in ant-colony consolidation, and Wei et al. \cite{wei2025energy}
+studied joint optimization of power and multidimensional resource
+utilization. Workload dynamics add a further dimension: Montazerin and
+Shameli-Sendi \cite{montazerin2025enhancing} examined fluctuations-aware
+resource management based on anticipated demand changes, which is
+orthogonal to evolutionary parameter adaptation during search, and Han et al.~\cite{han2025robust} applied $\Gamma$-robust optimisation to VM consolidation to protect placements against uncertain demand.
+
+Rather than collapsing competing criteria into a single weighted sum,
+this study formulates VMP as a tri-objective optimization problem over
+total power consumption ($f_1$), multi-resource residual imbalance
+($f_2$), and active PM count ($f_3$), subject to PM capacity
+constraints. This allows decision-makers to examine trade-offs along
+an approximated Pareto front across varying workload scales.
+
+\subsection{Differential Evolution for VMP}
+\label{subsec:de_for_vmp}
+
+Differential Evolution is a population-based optimization algorithm
+that evolves candidate solutions using mutation, crossover, and
+selection \cite{storn1997differential,Das2011}. Its search dynamics are sensitive
+to the scaling factor ($F$), crossover rate ($CR$), and choice of
+mutation operator, whose effectiveness can vary across search stages
+and problem scales.
+
+Because standard DE operates on continuous vectors whereas VMP
+requires discrete VM-to-PM assignments, a VMP implementation must
+define how continuous candidates map to discrete allocations and how
+capacity violations are resolved. Kollu and Sucharita \cite{kollu2018energy} applied a multi-objective DE to energy-aware placement, and Qasim and Ismail \cite{qasim2022docead} combined two variation operators, one of them DE, with a decomposition-based, constraint-handling many-objective algorithm for VMP. Earlier genetic approaches \cite{xu2010multi} established the multi-objective framing of placement. These studies provide the direct context for MO-ADE; to our knowledge none of them credits the DE control parameters from search feedback, and comparing them with \textbf{MO-ADE} requires accounting for differences in encoding, constraint handling, parameter control,
+multi-objective archiving, and experimental scale.
+
+\subsection{Adaptive Differential Evolution}
+\label{subsec:adaptive_de}
+
+Adaptive DE methods adjust search parameters dynamically rather than
+relying on fixed settings throughout evolution. Representative
+approaches include jDE \cite{Brest2006}, which self-adapts $F$ and $CR$ per individual, SaDE \cite{qin2009differential}, which learns
+strategy and parameter choices from historical success, as well as
+JADE and SHADE \cite{JADE2009,SHADE2013}, which maintain success-history memories of the parameter values that produced fitness improvements. In decomposition-based multi-objective search, Li et al. \cite{li2014frrmab} showed that operator selection can be credited by the improvement of the subproblem objective. Parameter self-adaptation also remains active in multi-objective DE, for example through fuzzy-system control of $F$ and $CR$ for population-diversity management~\cite{subburaj2025fuzzy}.
+
+While these mechanisms offer strong foundations for adaptive search,
+applying them to large-scale multi-objective VMP also requires a
+compact continuous-to-discrete encoding, a feasibility-preserving
+repair decoder, and a multi-objective archive update mechanism.
+\textbf{MO-ADE} adapts both the control parameters and the operator choice from one subproblem-improvement signal, so that the parameter memory and the operator probabilities are updated from the same evidence, and evaluates this design in the constrained, repaired, high-dimensional setting of VMP.
+
+\subsection{Research Gap and Positioning of MO-ADE}
+\label{subsec:research_gap}
+
+The literature reviewed above leaves one precise question open for VMP: how should a DE-based multi-objective placement solver assign credit to its control parameters and operators when trials are evaluated through a repair decoder and are often mutually non-dominated with their parents, and does such credit assignment pay off as the decision dimension grows to thousands of VMs? Fixed-parameter MODE has no adaptation; single-objective adaptive DE has no multi-objective credit; and, to our knowledge, decomposition-based VMP solvers \cite{wei2025energy,qasim2022docead} have not examined how DE control parameters should be credited when every trial passes through a repair decoder.
+
+\textbf{MO-ADE} answers this question with a single design: decomposition into normalised Tchebycheff subproblems provides a scalar improvement for every accepted trial, and that improvement drives the success-history adaptation of $F_i$ and $CR_i$, the selection between \texttt{DE/\allowbreak rand/1} and \texttt{DE/\allowbreak current-to-pbest/1}, and the subproblem-specific choice of the $p$-best guide. The dual-segment encoding and capacity-preserving decoder make every evaluated vector a feasible placement, and the external archive returns the non-dominated trade-off surface across $f_1$, $f_2$ and $f_3$. Its evaluation across $100$--$2{,}000$ VMs over $30$ runs per scale and at up to $8{,}000$ VMs is designed to examine empirical trade-offs and scalability objectively against MOEA/D-DE, MOGWO, MODE, NSGA-II, and PABFD.
+
+The building blocks of MO-ADE have known ancestors: success-history memories follow SHADE~\cite{SHADE2013}, improvement-based operator credit follows adaptive operator selection in MOEA/D~\cite{li2014frrmab}, neighbourhood replacement follows MOEA/D-DE~\cite{li2009moeaddde}, and archive truncation by crowding distance follows NSGA-II~\cite{Deb2002}. The contribution lies in how they are connected and in what that connection resolves for placement: a single improvement signal shared by parameter, operator and guide selection; acceptance that supplies that signal even for mutually non-dominated trials; and a decoder that makes the signal meaningful by keeping every evaluated placement feasible. The ablation in Section~\ref{subsec:ablation} measures the contribution of each link separately.
+
+Table~\ref{tab:related_work} summarizes representative studies and
+their relevance to \textbf{MO-ADE}.
+
+\begin{table}[!h]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.08}
+\caption{Representative VMP studies and their relevance to MO-ADE.}
+\label{tab:related_work}
+\begin{tabularx}{\textwidth}{@{}>{\RaggedRight\arraybackslash}p{2.6cm}>{\RaggedRight\arraybackslash}p{2.6cm}>{\RaggedRight\arraybackslash}X>{\RaggedRight\arraybackslash}X@{}}
+\toprule
+\textbf{Study} & \textbf{Approach} & \textbf{Focus} & \textbf{Relevance to MO-ADE} \\
+\midrule\addlinespace[2pt]
+Beloglazov et al. (2012) \cite{Beloglazov2012} & Energy-aware heuristic consolidation & Power-aware consolidation and resource management & Baseline context for power draw and server consolidation \\
+\addlinespace[2pt]
+Xiao et al. (2013) \cite{Xiao2013} & Skewness-based allocation & Multidimensional imbalance, utilization, and energy & Motivates tracking multi-resource imbalance alongside energy \\
+\addlinespace[2pt]
+Ferdaus et al. (2014) \cite{Ferdaus2014} & ACO-based consolidation & Resource balance across CPU, RAM, and network I/O & Multi-resource metaheuristic reference for power and wastage \\
+\addlinespace[2pt]
+Mahmoodabadi and Nouri-Baygi (2024) \cite{mahmoodabadi2024approximation} & Approximation-oriented VMP & Approximation algorithms and VMP formulations & Algorithmic context for comparing modeling assumptions \\
+\addlinespace[2pt]
+Montazerin and Shameli-Sendi (2025) \cite{montazerin2025enhancing} & Fluctuations-aware allocation & Placement under predicted demand fluctuations & Workload-dynamics perspective distinct from search adaptation \\
+\addlinespace[2pt]
+Feng et al. (2025) \cite{feng2025novel} & ABGWO & Active PM minimization on Azure Trace data & Recent metaheuristic comparison with single-server focus \\
+\addlinespace[2pt]
+Wei et al. (2025) \cite{wei2025energy} & Decomposition-based MOEA & Joint power and multidimensional resource optimization & Recent multi-objective multi-resource VMP comparison \\
+\addlinespace[2pt]Liu et al. (2025) \cite{liu2025cpso} & Multi-objective Cauchy PSO & Energy, utilisation, load balance and robustness & Recent swarm-based multi-objective VMP \\
+\addlinespace[2pt]{\"O}z and Altunta{\c s} (2026) \cite{oz2026alns} & Multi-objective adaptive LNS & Multi-objective VMP on legacy and modern servers & Recent non-evolutionary multi-objective comparison \\
+\addlinespace[2pt]Alex et al. (2025) \cite{alex2025carbon} & Deep Q-network with clustering & Carbon-aware, SLA-compliant placement & Learning-based alternative to search-based adaptation \\
+\addlinespace[2pt]
+Kollu and Sucharita (2018) \cite{kollu2018energy}; Qasim and Ismail (2022) \cite{qasim2022docead} & Multi-objective DE; DE inside constrained decomposition & Energy-aware placement; constrained many-objective VMP & Direct evolutionary context for DE-based placement \\
+\addlinespace[2pt]
+Mirjalili et al. (2016) \cite{mirjalili2016mogwo}; Li and Zhang (2009) \cite{li2009moeaddde} & MOGWO; MOEA/D-DE & Generic multi-objective engines & Recent-baseline engines evaluated in this study \\
+\midrule
+\rowcolor{fBlueT}\textbf{MO-ADE (this study)} & Improvement-credited adaptive DE in decomposition, with $2N$ repair decoder & Tri-objective optimization ($f_1, f_2, f_3$) across $100$--$2{,}000$ VMs on $500$ PMs and up to $8{,}000$ VMs & Adaptive parameters, operators and guides from one feedback signal; full ablation and robustness analysis \\
+\bottomrule
+\end{tabularx}
+\end{table}
+% =========================
+% MOTIVATION
+% =========================
+\section{Motivation for the Proposed Work}
+\label{sec:motivation}
+
+Heterogeneous cloud data centers host physical machines (PMs) with distinct resource capacities and power profiles alongside virtual machines (VMs) with diverse and scaling demands. Virtual Machine Placement (VMP) is therefore a constrained combinatorial optimization problem that must balance energy efficiency, multi-resource utilization, and operational consolidation while strictly respecting hardware capacity limits. Differential Evolution (DE) provides an effective population-based search mechanism for continuous spaces \cite{storn1997differential,Das2011}, yet its search effectiveness depends on the scaling factor ($F$), crossover rate ($CR$), and balance between global exploration and local exploitation.
+
+Relying on static control parameters or a single mutation operator limits adaptability as problem dimensionality scales across larger VM workloads. Furthermore, combining conflicting operational goals into a single weighted scalar objective requires pre-specified priority weights and can mask trade-offs along the Pareto front. Optimizing multiple objectives explicitly enables decision-makers to examine trade-offs across competing placement criteria without fixing relative priorities in advance.
+
+Adaptation needs a signal, and in a multi-objective search the natural signal is missing. A trial that is mutually non-dominated with its parent is neither a success nor a failure in the scalar sense; if such trials are accepted at random, the parameter memory learns from noise and the population drifts without direction. A DE that accepts trials against their parent in exactly this way returns sparse fronts, as the ablation in Section~\ref{subsec:ablation} confirms. Decomposing the problem into scalar subproblems repairs both issues at once: every trial either lowers the Tchebycheff value of some neighbouring subproblem or does not, and the size of that decrease is a quantitative credit for the parameter values and the operator that produced it.
+
+{\sloppy
+To address these challenges, this study proposes \textbf{MO-ADE}, a Multi-Objective Adaptive Differential Evolution framework for large-scale heterogeneous VMP. MO-ADE pairs a continuous dual-segment encoding of length $2N$ with a deterministic feasibility-preserving decoder, success-history adaptation of $F_i$ and $CR_i$, and adaptive selection between exploratory (\texttt{DE/\allowbreak rand/1/\allowbreak bin}) and exploitative (\texttt{DE/\allowbreak current-to-pbest/1/\allowbreak bin}) mutation operators, all credited by the improvement a trial achieves on its neighbouring Tchebycheff subproblems. Non-dominated sorting and crowding distance maintain an external archive across three minimization objectives: total power consumption ($f_1$), multi-resource residual imbalance ($f_2$), and active PM count ($f_3$).
+\par}
+
+Ensuring feasibility is critical because every candidate placement must satisfy PM capacity limits across resources. When continuous search vectors are mapped to discrete VM-to-PM assignments, capacity violations frequently arise prior to repair, especially as workload size increases. The decoder resolves violations deterministically by prioritizing active PMs according to balanced multi-resource residual capacity and activating idle PMs with minimal idle power only when needed, so that every placed VM satisfies host CPU and memory limits before objective evaluation, with any VM that cannot be placed charged a fixed penalty and counted in $f_3$. Because all compared population-based methods share this decoding and repair procedure, observed differences reflect search and adaptation behavior rather than constraint repair alone; Section~\ref{subsec:decoder_overhead} tests this claim directly by replacing the search with random sampling.
+
+In summary, MO-ADE integrates a $2N$ continuous representation, a feasibility-preserving repair decoder, improvement-credited adaptation of $F_i$, $CR_i$ and the mutation operator inside decomposition-guided acceptance, and Pareto archive maintenance across $100$--$2{,}000$ VMs on $500$ heterogeneous PMs. Its empirical performance is evaluated against MOEA/D-DE, MOGWO, MODE, NSGA-II, and PABFD using hypervolume, IGD and non-parametric statistical tests.
+
+
+\section{Optimization Methodology}
+\label{sec:method}
+
+This section specifies the MO-ADE framework in enough detail to be
+re-implemented. Section~\ref{sec:encoding} defines the solution
+representation and the generational cycle. Section~\ref{sec:decomp} defines the subproblem decomposition and the acceptance rule. Section~\ref{sec:param}
+gives the success-history adaptation of the scaling factor and the
+crossover rate. Section~\ref{sec:strategy} defines the two mutation
+strategies and the adaptive rule that selects between them.
+Section~\ref{sec:archive} defines the external Pareto archive and its
+pruning rule. Section~\ref{sec:decoder} specifies the
+feasibility-preserving decoder, which maps a continuous vector to a
+capacity-feasible placement, and reports its pseudocode.
+Section~\ref{sec:baseline} recalls the fixed-parameter Differential
+Evolution (DE) baseline, and Section~\ref{sec:complexity} analyses the
+computational cost. Table~\ref{tab:notation} collects the notation used throughout.
+
+\begin{table}[!htbp]
+\centering
+\caption{Principal notation.}
+\label{tab:notation}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+{\begin{tabularx}{\textwidth}{@{}l>{\RaggedRight\arraybackslash}X l>{\RaggedRight\arraybackslash}X@{}}
+\toprule
+\textbf{Symbol} & \textbf{Meaning} & \textbf{Symbol} & \textbf{Meaning} \\
+\midrule
+\multicolumn{2}{@{}l}{\textit{Problem}} & \multicolumn{2}{l}{\textit{Search}} \\
+$N$, $M$ & number of VMs and of PMs & $\mathbf{x}\in[0,1]^{2N}$ & random-key vector (order keys, host keys) \\
+$C_j$, $R_j$ & CPU (MIPS) and RAM (GB) capacity of PM $j$ & $D = 2N$ & decision dimension \\
+$P_j^{\mathrm{idle}}$, $P_j^{\max}$ & idle and peak power of PM $j$ & $N_P$, $G$ & population size (40), generations (60) \\
+$d_{v,c}$, $d_{v,r}$ & CPU and RAM demand of VM $v$ & $\mathbf{v}_i$, $\mathbf{u}_i$ & mutant and trial vectors \\
+$x_{ij}$, $y_j$ & assignment and PM-activity indicators & $F_i$, $CR_i$ & scaling factor, crossover rate \\
+$s_{j,\mathrm{cpu}}$, $s_{j,\mathrm{ram}}$ & residual CPU, RAM fractions of PM $j$ & $M_F$, $M_{CR}$, $H$ & success-history memories, length 5 \\
+$f_1$ & total power (W) & $p_1$, $p_2$, $p_{\min}$ & operator probabilities, floor 0.1 \\
+$f_2$ & CPU--RAM residual imbalance & $p$ & $p$-best fraction of the archive (0.2) \\
+$f_3$ & number of active PMs & $\mathcal{A}$, $N_{\mathrm{arch}}$ & external archive, capacity 50 \\
+$\epsilon$ & constant in $w_j$ ($10^{-6}$) & $\boldsymbol{\lambda}^i$, $B(i)$, $T$ & weight vector, neighbourhood, size 10 \\
+$a$, $b$ & repair tie-breakers (0.1, 0.01) & $g(\mathbf{f}\,|\,\boldsymbol{\lambda})$ & normalised Tchebycheff value \\
+ & & $\mathbf{z}^{\ast}$, $\mathbf{z}^{\mathrm{nad}}$ & ideal and nadir estimates \\
+ & & $\delta$, $n_r$ & neighbourhood mating prob.\ (0.9), max.\ replacements (2) \\
+ & & $\Delta_i$ & credit: subproblem improvement of trial $i$ \\
+\bottomrule
+\end{tabularx}}
+\end{table}
+
+\subsection{Solution Representation and the MO-ADE Cycle}
+\label{sec:encoding}
+
+A candidate placement is encoded as a continuous vector
+\begin{equation}
+  \mathbf{x} = \bigl(x_1,\dots,x_N,\;x_{N+1},\dots,x_{2N}\bigr) \in [0,1]^{2N},
+  \label{eq:encoding}
+\end{equation}
+so the search space has $D = 2N$ dimensions for $N$ virtual machines.
+The first $N$ components are \emph{ordering keys}: sorting them in
+ascending order fixes the sequence in which VMs are placed, following the
+random-key representation of~\cite{bean1994}. The second
+$N$ components are \emph{host-preference keys}: component $x_{N+v}$
+encodes the host initially proposed for VM $v$ through the
+deterministic map of Eq.~\eqref{eq:prefhost} in
+Section~\ref{sec:decoder}. The two segments are decoded jointly, so a
+single mutation can change both the placement order and the preferred
+host of several VMs. This is the mechanism by which a continuous
+perturbation is translated into a discrete reconfiguration, and it is
+why the decoder, rather than a repair heuristic applied after the
+fact, is part of the representation itself.
+Because a random-key decoder carries no guarantee that nearby vectors decode to nearby placements, we measure this property directly in Section~\ref{subsec:locality}.
+
+The population $\mathcal{P}^{(g)} = \{\mathbf{x}_i^{(g)}\}_{i=1}^{N_P}$
+is initialised by drawing each component independently from
+$\mathcal{U}(0,1)$. Individual $i$ is attached to a weight vector $\boldsymbol{\lambda}^i$ and to the scalar subproblem it defines (Section~\ref{sec:decomp}). One generation proceeds as follows: for each individual, in random order, draw $F_i$ and $CR_i$ from the success-history memories; draw a mutation strategy; generate a mutant and a trial vector by binomial crossover; decode and repair the trial vector to obtain $(f_1,f_2,f_3)$; offer the trial to the neighbouring subproblems under the replacement rule of Eq.~\eqref{eq:replace}; and record the improvement it achieved. At the end of the generation, update the memories, the strategy probabilities and the nadir estimate, and merge the population into the external archive (Section~\ref{sec:archive}). The cycle repeats for $G$
+generations. Throughout, $N_P = 40$, $G = 60$, and
+$N_{\mathrm{arch}} = 50$, so every method in this study is given $N_P(G+1) = 2{,}440$ decoder calls. Fig.~\ref{fig:moade} summarises this cycle and
+the position of the decoder and the archive within it.
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.95\linewidth]{Figure1_MOADE_workflow.png}
+  \caption{Workflow of the proposed MO-ADE framework. The improvement $\Delta_i$ achieved on the neighbouring Tchebycheff subproblems is the single credit signal that updates the parameter memories, the operator probabilities and the replacement.}
+  \label{fig:moade}
+\end{figure}
+
+\subsection{Decomposition and Improvement-Credited Acceptance}
+\label{sec:decomp}
+
+{The tri-objective problem is decomposed into $N_P$ scalar subproblems. The weight vectors $\boldsymbol{\lambda}^1,\dots,\boldsymbol{\lambda}^{N_P}$ comprise the $36$ points of the simplex lattice with $H_\lambda = 7$ divisions, $\{\boldsymbol{\lambda}: \lambda_r \in \{0,\tfrac17,\dots,1\},\ \sum_r \lambda_r = 1\}$, completed to $N_P = 40$ by four interior vectors drawn once from a symmetric Dirichlet distribution and kept fixed; zero components are replaced by $10^{-6}$. The neighbourhood $B(i)$ holds the indices of the $T = 10$ weight vectors closest to $\boldsymbol{\lambda}^i$ in Euclidean distance. Because power is measured in watts and the other two objectives are counts or dimensionless sums, each subproblem uses the normalised Tchebycheff function
+\begin{equation}
+  g\bigl(\mathbf{f} \mid \boldsymbol{\lambda}\bigr) = \max_{r=1,2,3}\;
+  \lambda_r\,\frac{f_r - z^{\ast}_r}{z^{\mathrm{nad}}_r - z^{\ast}_r},
+  \label{eq:tch}
+\end{equation}
+where $z^{\ast}_r$ is the smallest value of $f_r$ evaluated so far, updated after every decoder call, and $z^{\mathrm{nad}}_r$ is the largest value of $f_r$ in the current population, updated once per generation.
+
+For individual $i$ the mating pool is $P_i = B(i)$ with probability $\delta = 0.9$ and the whole population otherwise. After the trial $\mathbf{u}_i$ has been decoded, the members of $P_i$ are visited in random order and member $j$ is replaced when
+\begin{equation}
+  g\bigl(\mathbf{f}(\mathbf{u}_i) \mid \boldsymbol{\lambda}^j\bigr) \le
+  g\bigl(\mathbf{f}(\mathbf{x}_j) \mid \boldsymbol{\lambda}^j\bigr),
+  \label{eq:replace}
+\end{equation}
+until $n_r = 2$ replacements have been made. The credit of the trial is the total improvement it produced,
+\begin{equation}
+  \Delta_i = \sum_{j \in \mathcal{R}_i}
+  \Bigl[ g\bigl(\mathbf{f}(\mathbf{x}_j) \mid \boldsymbol{\lambda}^j\bigr)
+       - g\bigl(\mathbf{f}(\mathbf{u}_i) \mid \boldsymbol{\lambda}^j\bigr) \Bigr] \ge 0,
+  \label{eq:credit}
+\end{equation}
+where $\mathcal{R}_i$ is the set of replaced members. The trial is successful when $\mathcal{R}_i \neq \emptyset$. Eq.~\eqref{eq:credit} is the only feedback signal in MO-ADE: Sections~\ref{sec:param} and~\ref{sec:strategy} use it to adapt the control parameters and the operator choice. It replaces parent-only Pareto acceptance, in which a trial mutually non-dominated with its parent was accepted with probability $0.5$ and contributed no direction; that rule, used by MODE-type algorithms, is retained as an ablation variant in Section~\ref{subsec:ablation}.
+\par}
+
+\subsection{Success-History Parameter Adaptation}
+\label{sec:param}
+
+{MO-ADE keeps two circular memories of length $H = 5$, $M_F$ and $M_{CR}$, both initialised to $0.5$. Before individual $i$ generates its trial, an index $k_i$ is drawn uniformly from $\{1,\dots,H\}$ and
+\begin{equation}
+  F_i \sim \mathcal{C}\bigl(M_F[k_i],\,0.1\bigr),
+  \qquad
+  CR_i \sim \mathcal{N}\bigl(M_{CR}[k_i],\,0.1\bigr),
+  \label{eq:paramdraw}
+\end{equation}
+where $\mathcal{C}$ is the Cauchy distribution; $F_i$ is redrawn while $F_i \le 0$ and truncated to $1$, and $CR_i$ is clipped to $[0,1]$. Let $S$ be the set of successful trials of the generation. If $S \neq \emptyset$, the memory slot $h$ is overwritten with improvement-weighted means,
+\begin{equation}
+  M_F[h] = \frac{\sum_{i\in S} w_i F_i^2}{\sum_{i\in S} w_i F_i},
+  \qquad
+  M_{CR}[h] = \sum_{i\in S} w_i\, CR_i,
+  \qquad
+  w_i = \frac{\Delta_i}{\sum_{l\in S}\Delta_l},
+  \label{eq:paramadapt}
+\end{equation}
+and $h$ advances cyclically. The Lehmer mean in $M_F$ counteracts the downward bias of the arithmetic mean towards small steps, and the weights $w_i$ make a parameter value that produced a large subproblem improvement count for more than one that barely produced a replacement. This is the success-history scheme of SHADE~\cite{SHADE2013}, with the scalar fitness gain of the single-objective setting replaced by the subproblem improvement of Eq.~\eqref{eq:credit}. Parameter values are therefore learned from search performance rather than taken from a predefined schedule or pool, and Section~\ref{subsec:dynamics} shows how they move as the dimension grows from $D = 200$ to $D = 4{,}000$. The self-adaptive scheme of jDE~\cite{Brest2006} is evaluated as an alternative adaptation mechanism in Section~\ref{subsec:ablation}.
+\par}
+
+\subsection{Adaptive Mutation Strategy Selection}
+\label{sec:strategy}
+
+Two mutation operators are maintained in parallel. The first is the
+canonical exploratory operator DE/rand/1,
+\begin{equation}
+  \mathbf{v}_i^{(g)} = \mathbf{x}_{r_1}^{(g)} + F_i^{(g)}
+  \bigl(\mathbf{x}_{r_2}^{(g)} - \mathbf{x}_{r_3}^{(g)}\bigr),
+  \label{eq:rand1}
+\end{equation}
+where $r_1,r_2,r_3$ are distinct indices drawn uniformly from
+$P_i\setminus\{i\}$. The second is the
+exploitation-oriented operator DE/current-to-pbest/1,
+\begin{equation}
+  \mathbf{v}_i^{(g)} = \mathbf{x}_i^{(g)} + F_i^{(g)}
+  \bigl(\mathbf{x}_{\mathrm{pbest}} - \mathbf{x}_i^{(g)}\bigr)
+  + F_i^{(g)} \bigl(\mathbf{x}_{r_1}^{(g)} - \mathbf{x}_{r_2}^{(g)}\bigr),
+  \label{eq:ctpbest}
+\end{equation}
+where $\mathbf{x}_{\mathrm{pbest}}$ is drawn uniformly from the leading
+$\lceil p\,|\mathcal{A}|\rceil$ members of the archive
+$\mathcal{A}$ when its members are ordered by increasing value of individual $i$'s own subproblem, $g(\cdot \mid \boldsymbol{\lambda}^i)$ in Eq.~\eqref{eq:tch}, with $p = 0.2$. The guide is therefore the best archived placement for the direction that individual $i$ is responsible for, not a globally isolated point. After mutation, components are clipped
+to $[0,1]$:
+\begin{equation}
+  v_{ij}^{(g)} \leftarrow \min\{1,\max\{0,\,v_{ij}^{(g)}\}\}.
+  \label{eq:clip}
+\end{equation}
+
+The choice between Eqs.~\eqref{eq:rand1} and \eqref{eq:ctpbest} is
+governed by a two-component probability vector
+$\mathbf{p}^{(g)} = (p_1^{(g)}, p_2^{(g)})$, initialised to
+$(0.5,0.5)$ and floored at $p_{\min} = 0.1$. Individual $i$ uses
+Eq.~\eqref{eq:rand1} if $\rho < p_1^{(g)}$ and Eq.~\eqref{eq:ctpbest}
+otherwise, with $\rho \sim \mathcal{U}(0,1)$ drawn independently per
+individual. For each strategy $k \in \{1,2\}$ the generation records the number of trials $n_k^{(g)}$ and the accumulated credit $s_k^{(g)} = \sum \Delta_i$ over the trials that used it, so that the quality $q_k^{(g)} = s_k^{(g)} / n_k^{(g)}$ is the mean subproblem improvement per trial. At the end of the generation the qualities update the probabilities as
+\begin{equation}
+  \tilde{p}_k^{(g+1)} = p_{\min} + \bigl(1 - 2p_{\min}\bigr)\,
+  \frac{q_k^{(g)}}{q_1^{(g)} + q_2^{(g)}},
+  \qquad
+  p_k^{(g+1)} = \frac{\tilde{p}_k^{(g+1)}}{\tilde{p}_1^{(g+1)} + \tilde{p}_2^{(g+1)}},
+  \label{eq:probad}
+\end{equation}
+applied only when $q_1^{(g)} + q_2^{(g)} > 0$; otherwise
+$\mathbf{p}^{(g+1)} = \mathbf{p}^{(g)}$. The floor $p_{\min}$ guarantees
+that neither operator is permanently extinguished, so the search retains
+the capacity to reopen exploration after a phase of consolidation.
+
+Binomial crossover then produces the trial vector
+\begin{equation}
+  u_{ij}^{(g)} =
+  \begin{cases}
+    v_{ij}^{(g)}, & \text{if } \rho_j \le CR_i^{(g)} \text{ or } j = j_{\mathrm{rand}},\\[2pt]
+    x_{ij}^{(g)}, & \text{otherwise},
+  \end{cases}
+  \label{eq:crossover}
+\end{equation}
+where $\rho_j \sim \mathcal{U}(0,1)$ for each component and
+$j_{\mathrm{rand}} \in \{1,\dots,D\}$ is drawn uniformly, so that at
+least one component is always inherited from the mutant. The trial is then decoded and offered to the subproblems of $P_i$ under Eq.~\eqref{eq:replace}.
+
+\subsection{External Pareto Archive}
+\label{sec:archive}
+
+The archive $\mathcal{A}$ stores the non-dominated placements found so
+far and supplies the $\mathbf{x}_{\mathrm{pbest}}$ reference of
+Eq.~\eqref{eq:ctpbest}. At the end of generation $g$ it is updated as
+\begin{equation}
+  \mathcal{A}^{(g)} =
+  \operatorname*{trunc}_{N_{\mathrm{arch}}}
+  \Bigl(\operatorname{ND}\bigl(\mathcal{A}^{(g-1)} \cup \mathcal{P}^{(g)}\bigr)\Bigr),
+  \label{eq:archive}
+\end{equation}
+where $\operatorname{ND}(\cdot)$ first removes objective vectors that
+duplicate an earlier entry and then discards every member dominated by
+another, and $\operatorname{trunc}_{N_{\mathrm{arch}}}(\cdot)$ keeps the
+$N_{\mathrm{arch}} = 50$ members with the largest crowding distance,
+computed per objective on the sorted front as
+\begin{equation}
+  d(\mathbf{a}) = \sum_{r=1}^{3}
+  \frac{f_r(\mathbf{a}^{+}) - f_r(\mathbf{a}^{-})}
+       {f_r^{\max} - f_r^{\min}},
+  \label{eq:crowding}
+\end{equation}
+with $\mathbf{a}^{+}$ and $\mathbf{a}^{-}$ the neighbours of
+$\mathbf{a}$ in the ordering induced by objective $r$ and the two
+boundary members assigned $d = \infty$. Truncation therefore removes
+the most crowded members first, preserving the spread of the front
+rather than only its extremes. The archive is the set returned to the decision maker and the set on which all indicators of Section~\ref{sec:experiments} are computed, for every population-based method.
+
+\subsection{Feasibility-Preserving Decoder}
+\label{sec:decoder}
+
+The decoder maps $\mathbf{x} \in [0,1]^{2N}$ to a placement that
+satisfies the capacity constraints of Section~\ref{sec:formulation} for every VM that can be
+placed. It has three stages: ordering, preferred-host assignment, and
+repair. The processing order is the ascending sort of the ordering
+segment,
+\begin{equation}
+  \pi = \operatorname*{argsort}_{v=1,\dots,N}\bigl(x_v\bigr),
+  \label{eq:order}
+\end{equation}
+and the host initially proposed for VM $v$ is
+\begin{equation}
+  h_v = \min\bigl\{M,\;\max\bigl\{1,\;\lceil M\,x_{N+v}\rceil\bigr\}\bigr\}.
+  \label{eq:prefhost}
+\end{equation}
+VMs are then processed in the order $\pi$. If the preferred host still
+has enough residual CPU and memory, the VM is placed there directly. If
+it does not, the decoder repairs the assignment in two tiers. First it
+considers the \emph{already active} hosts that can absorb the VM, and
+chooses the one minimising a post-placement imbalance score,
+\begin{equation}
+  j^{\star} = \arg\min_{j \in \mathcal{F}}
+  \left[
+    \left| \frac{\hat{s}_{j,c}}{C_j} - \frac{\hat{s}_{j,r}}{R_j} \right|
+    + a\,\frac{\hat{s}_{j,c}}{C_j}
+  \right],
+  \label{eq:repairactive}
+\end{equation}
+where $\mathcal{F}$ is the set of active hosts with sufficient residual
+capacity and $\hat{s}_{j,c} = s_{j,c} - d_{v,c}$,
+$\hat{s}_{j,r} = s_{j,r} - d_{v,r}$ are the residuals after placing VM
+$v$ on host $j$. Preferring active hosts concentrates load before
+opening new machines, and the second term with $a = 0.1$ is a tie-breaker that favours
+the host left with the least residual CPU. If no active host can absorb
+the VM, an inactive host is opened, chosen to minimise idle power plus a
+small penalty on wasted capacity,
+\begin{equation}
+  j^{\star} = \arg\min_{j \in \mathcal{G}}
+  \bigl[ P_j^{\mathrm{idle}} + b\,(C_j - d_{v,c}) \bigr],
+  \label{eq:repairidle}
+\end{equation}
+with $\mathcal{G}$ the set of inactive hosts with sufficient residual
+capacity and $b = 0.01$\,W/MIPS. The two constants are tie-breakers rather than objective weights: $a$ only orders active hosts whose imbalance terms are close, and $b$ only separates server classes whose idle powers differ by less than $b$ times their capacity difference. Neither enters the objective vector, and Section~\ref{subsec:sensitivity} shows that $b$ has no effect at all for the server mix studied here, and that setting $a$ to zero or raising it fivefold leaves MO-ADE first or second among five methods at every scale tested. If neither tier yields a host, the VM is recorded as unplaced and a
+penalty of $10^{6}$ per unplaced VM is charged on $f_1$ and $f_2$, with
+$f_3$ incremented by the unplaced count, so any assignment leaving a VM
+unplaced is strictly dominated by one that places all of them. No VM was
+left unplaced in any evaluated solution of any method in this study, so the term was never paid and
+acts purely as a safeguard. Algorithm~1 states the
+procedure.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{@{}r@{\hspace{0.8em}}p{0.80\linewidth}@{}}
+\multicolumn{2}{@{}l}{\textbf{Algorithm 1}\quad Feasibility-preserving decoder and repair}\\[1pt]
+\multicolumn{2}{@{}l}{\rule{0.94\linewidth}{0.4pt}}\\[1pt]
+\multicolumn{2}{@{}p{0.90\linewidth}@{}}{\textbf{Input:} continuous vector $\mathbf{x}\in[0,1]^{2N}$; PM capacities $\{(C_j,R_j,P_j^{\mathrm{idle}},P_j^{\max})\}_{j=1}^{M}$; VM demands $\{(d_{v,c},d_{v,r})\}_{v=1}^{N}$}\\
+\multicolumn{2}{@{}p{0.90\linewidth}@{}}{\textbf{Output:} objective vector $(f_1,f_2,f_3)$ and placement map}\\[1pt]
+\multicolumn{2}{@{}l}{\rule{0.94\linewidth}{0.4pt}}\\[1pt]
+ 1 & $\pi \leftarrow \operatorname{argsort}(x_1,\dots,x_N)$ \\
+ 2 & $h_v \leftarrow \min\{M,\max\{1,\lceil M x_{N+v}\rceil\}\}$ \quad for all $v$ \\
+ 3 & $s_{j,c}\leftarrow C_j$, \; $s_{j,r}\leftarrow R_j$, \; $y_j\leftarrow 0$ \quad for all $j$ \\
+ 4 & \textbf{for} $k = 1$ \textbf{to} $N$ \textbf{do} \\
+ 5 & \hspace{1em}$v\leftarrow \pi_k$; \quad $h \leftarrow h_v$ \\
+ 6 & \hspace{1em}\textbf{if} $s_{h,c}\ge d_{v,c}$ \textbf{and} $s_{h,r}\ge d_{v,r}$ \textbf{then} \\
+ 7 & \hspace{2em}place $v$ on $h$ \\
+ 8 & \hspace{1em}\textbf{else} \\
+ 9 & \hspace{2em}$\mathcal{F}\leftarrow\{j: y_j=1,\ s_{j,c}\ge d_{v,c},\ s_{j,r}\ge d_{v,r}\}$ \\
+10 & \hspace{2em}\textbf{if} $\mathcal{F}\neq\emptyset$ \textbf{then} \\
+11 & \hspace{3em}$h \leftarrow \arg\min_{j\in\mathcal{F}}$ by Eq.~\eqref{eq:repairactive} \\
+12 & \hspace{2em}\textbf{else} \\
+13 & \hspace{3em}$\mathcal{G}\leftarrow\{j: y_j=0,\ s_{j,c}\ge d_{v,c},\ s_{j,r}\ge d_{v,r}\}$ \\
+14 & \hspace{3em}\textbf{if} $\mathcal{G}\neq\emptyset$ \textbf{then} \\
+15 & \hspace{4em}$h \leftarrow \arg\min_{j\in\mathcal{G}}$ by Eq.~\eqref{eq:repairidle} \\
+16 & \hspace{3em}\textbf{else} \\
+17 & \hspace{4em}mark $v$ unplaced; \textbf{continue} \\
+18 & \hspace{3em}\textbf{end if} \\
+19 & \hspace{2em}\textbf{end if} \\
+20 & \hspace{2em}place $v$ on $h$ \\
+21 & \hspace{1em}\textbf{end if} \\
+22 & \hspace{1em}$s_{h,c}\leftarrow s_{h,c}-d_{v,c}$; \ $s_{h,r}\leftarrow s_{h,r}-d_{v,r}$; \ $y_h\leftarrow 1$ \\
+23 & \textbf{end for} \\
+24 & evaluate $(f_1,f_2,f_3)$ from the placement using the objective definitions of Section~\ref{sec:formulation}; add $10^{6}$ per unplaced VM to $f_1$ and $f_2$, and increment $f_3$ by the number of unplaced VMs \\
+25 & \textbf{return} $(f_1,f_2,f_3)$ \\
+\multicolumn{2}{@{}l}{\rule{0.94\linewidth}{0.4pt}}\\
+\end{tabular}
+\end{center}
+
+Three properties of the decoder matter for interpreting the results.
+First, the same decoder is used by MO-ADE and by all five population-based baselines, so
+observed differences reflect the search rather than constraint handling. Second, because repair is applied
+whenever the preferred host is infeasible, the number of VMs requiring
+repair grows with the workload size, and the decoder cost, not the
+adaptive machinery, dominates the per-generation runtime
+(Section~\ref{sec:complexity}). Third, the decoder guarantees feasibility and
+constraint satisfaction and nothing more: the $2N$ continuous keys and the
+evolutionary search determine which placements are proposed and which enter
+the archive, so the trade-off the archive records is produced by the search
+rather than by the repair rule. The third property is an empirical claim, and Section~\ref{subsec:decoder_overhead} tests it by running the decoder on $2{,}440$ uniformly random key vectors with no search at all.
+
+\subsection{Differential Evolution Baseline}
+\label{sec:baseline}
+
+The fixed-parameter baseline, referred to as MODE, uses the canonical
+DE/\allowbreak rand/\allowbreak 1/\allowbreak bin strategy as its only operator, with static values of $F$
+and $CR$ held constant throughout the optimisation, and parent-only Pareto acceptance: a trial replaces its parent if it dominates it, is discarded if dominated, and otherwise replaces it with probability $0.5$, with archive maintenance identical to
+Eq.~\eqref{eq:archive}. Its workflow is
+illustrated in Fig.~\ref{fig:baseline}. Because MODE shares the encoding, the decoder and
+the archive with MO-ADE, the comparison isolates the joint effect of
+decomposition-guided acceptance and improvement-credited adaptation; Section~\ref{subsec:ablation} separates the two.
+\begin{figure}[!h]
+  \centering
+  \includegraphics[width=\linewidth]{Figure2_DE_baseline.png}
+  \caption{Workflow of the fixed-parameter DE baseline (MODE). The encoding, the decoder and the archive are identical to MO-ADE; the baseline differs in holding $F$ and $CR$ fixed, in using the single DE/rand/1 operator without adaptation, and in accepting trials against their parent by Pareto dominance.}
+  \label{fig:baseline}
+\end{figure}
+
+\subsection{Computational Complexity Analysis}
+\label{sec:complexity}
+
+The dominant computational cost of MO-ADE arises from decoding candidate
+solutions into capacity-feasible placements and evaluating the
+tri-objective vector $(f_1,f_2,f_3)$ across $M$ physical machines rather
+than from parameter or strategy adaptation. Consequently, adaptive
+control of $F_i$ and $CR_i$ and mutation strategy selection do not alter
+the asymptotic time complexity order of the search.
+
+Let $N$ denote the number of virtual machines, $M$ the number of
+physical machines, $N_P$ the population size, $N_{\mathrm{arch}}$ the
+external archive capacity, $G$ the maximum number of generations, and
+$K = 3$ the number of objectives. The four stages of a generation are
+bounded separately.
+
+\textbf{Decoding and repair.} A candidate solution vector
+$\mathbf{x} \in [0,1]^{2N}$ comprises $N$ VM ordering keys and $N$
+preferred host keys. Sorting the ordering keys costs $\mathcal{O}(N\log N)$. Each VM is assigned by scanning at most $M$
+candidate hosts, and a VM that fails both tiers of the repair rule costs
+one further scan of the active set, so decoding one solution costs
+\begin{equation}
+  \mathcal{O}(N\log N + NM) \;=\; \mathcal{O}(NM) \quad \text{for } M \ge \log N
+  \label{eq:decodecost}
+\end{equation}
+in the worst case, with $\mathcal{O}(N+M)$ memory for the demand vector
+and for the residual CPU and memory capacities of the hosts.
+
+\textbf{Objective evaluation.} Once the placement is fixed, $f_1$, $f_2$
+and $f_3$ each read the residual capacities and the power of the $M$
+hosts, after an $\mathcal{O}(N)$ accumulation of VM demands, so
+evaluation costs
+\begin{equation}
+  \Theta(N+M),
+  \label{eq:evalcost}
+\end{equation}
+which is dominated by Eq.~\eqref{eq:decodecost} and therefore never
+determines the order.
+
+\textbf{Replacement and guide selection.} Each trial evaluates Eq.~\eqref{eq:tch} on at most $T$ neighbours at $\mathcal{O}(TK)$, and the subproblem-specific guide requires ranking the archive at $\mathcal{O}(K N_{\mathrm{arch}} + N_{\mathrm{arch}}\log N_{\mathrm{arch}})$, both independent of $N$ and $M$.
+
+\textbf{Archive update.} Merging the $N_P$ population members with at most $N_{\mathrm{arch}}$ archived members and filtering the union costs $\mathcal{O}\bigl(K (N_P + N_{\mathrm{arch}})^2\bigr)$ for the pairwise dominance tests, plus $\mathcal{O}(K\,N_{\mathrm{arch}} \log
+N_{\mathrm{arch}})$ for the crowding distances, giving
+\begin{equation}
+  \mathcal{O}\bigl(K (N_P + N_{\mathrm{arch}})^2
+  + K N_{\mathrm{arch}} \log N_{\mathrm{arch}}\bigr)
+  \label{eq:archcost}
+\end{equation}
+per generation, which is independent of $N$ and $M$ at the settings used
+here.
+
+\textbf{Per generation and in total.} Combining the bounds, the
+per-generation cost is
+\begin{equation}
+  \mathcal{O}\bigl(N_P(NM + TK + N_{\mathrm{arch}}\log N_{\mathrm{arch}})\bigr) = \mathcal{O}\bigl(N_P \cdot NM\bigr),
+  \label{eq:gencost}
+\end{equation}
+and the total cost over $G$ generations is
+\begin{equation}
+  \mathcal{O}\bigl(G\,N_P\,N\,M\bigr).
+  \label{eq:totalcost}
+\end{equation}
+The memory update of Eq.~\eqref{eq:paramadapt} and the
+probability update in Eq.~\eqref{eq:probad} cost
+$\mathcal{O}(N_P)$ per generation, which is asymptotically negligible
+against Eq.~\eqref{eq:gencost}; the same holds for the crowding-distance
+computation in Eq.~\eqref{eq:crowding}. Hence the adaptive components
+add a constant factor, not a complexity class, and the decoder remains
+the asymptotic bottleneck at large $N$. Section~\ref{subsec:runtime} confirms this with measured wall-clock times for every method.
+\section{System Model and Mathematical Formulation}
+\label{sec:formulation}
+
+To evaluate resource allocation, server consolidation, and energy efficiency in the proposed \textbf{MO-ADE} framework, we model a heterogeneous data center with $M = 500$ physical machines (PMs) and workload sizes $N$ ranging from $100$ to $2{,}000$ virtual machines (VMs), extended to $M = 1{,}000$ and $2{,}000$ PMs with $N = 4{,}000$ and $8{,}000$ VMs in the scalability study. Each server $j \in \{1, \dots, M\}$ is characterized by its CPU and memory capacities and its idle/peak power profile, and each VM $i \in \{1, \dots, N\}$ requests CPU and memory to be placed without capacity violations.
+
+Let $x_{ij} \in \{0, 1\}$ denote the binary assignment variable equal to $1$ if VM $i$ is hosted on PM $j$ (and $0$ otherwise), and let $y_j \in \{0, 1\}$ indicate whether PM $j$ is active ($y_j = 1$ if hosting at least one VM, and $0$ otherwise). For active server $j$ and resource dimension $r \in \{\text{CPU}, \text{RAM}\}$, normalized utilization is $u_{j,r} = \sum_{i=1}^{N} x_{ij} d_{i,r} / C_{j,r}$ and normalized residual capacity is $\ell_{j,r} = 1 - u_{j,r}$.
+
+\subsection{Total Power Consumption ($f_1$)}
+Following standard linear server power modeling~\cite{fan2007power,Beloglazov2012}, the power drawn by physical machine $j$ scales with its CPU utilization $u_{\text{cpu},j} \in [0, 1]$ when active and vanishes when inactive:
+\begin{equation}
+P_j =
+\begin{cases}
+P_j^{\text{idle}} + \left(P_j^{\max} - P_j^{\text{idle}}\right) u_{\text{cpu},j}, & \text{if } y_j = 1, \\
+0, & \text{if } y_j = 0.
+\end{cases}
+\label{eq:pm_power_moade}
+\end{equation}
+The model is the standard linear idle-plus-utilisation approximation and carries three known limits: it does not represent the non-linear behaviour of DVFS at low and high utilisation, and it accounts for neither cooling nor power usage effectiveness, so the figures reported here are the server-level draw implied by utilisation rather than a full data-centre energy figure~\cite{barroso2007case}. The comparison between methods is unaffected by these limits, because all six are scored by the same model on the same instances. Fan et al.~\cite{fan2007power} report that this linear form tracks measured server power to within a few percent across the utilisation range, which is the accuracy relevant to ranking placements; the absolute watt figures should not be read as metered energy.
+
+The first objective minimizes total power consumption across all $M$ servers:
+\begin{equation}
+\min f_1 = \sum_{j=1}^{M} P_j.
+\label{eq:f1_power}
+\end{equation}
+
+\subsection{Multi-Resource Residual Imbalance and Headroom ($f_2$)}
+\label{subsec:wastage}
+
+The second objective $f_2$ captures CPU-versus-memory slack imbalance across active physical machines ($y_j = 1$). Let $r_{j,\mathrm{cpu}}$ and $r_{j,\mathrm{ram}}$ denote the remaining CPU and memory capacity on host $j$, and let $C_{j,\mathrm{cpu}}$ and $C_{j,\mathrm{ram}}$ be that host's installed capacity in the same dimension. The remaining fractions are $s_{j,\mathrm{cpu}} = r_{j,\mathrm{cpu}}/C_{j,\mathrm{cpu}}$ and $s_{j,\mathrm{ram}} = r_{j,\mathrm{ram}}/C_{j,\mathrm{ram}}$, both in $[0,1]$. For each active server, a normalized imbalance ratio is computed as:
+\begin{equation}
+w_j = y_j \cdot \frac{\left|s_{j,\mathrm{cpu}} - s_{j,\mathrm{ram}}\right| + \epsilon}{s_{j,\mathrm{cpu}} + s_{j,\mathrm{ram}} + \epsilon},
+\label{eq:wastage_j}
+\end{equation}
+where $\epsilon {}= 10^{-6}$ keeps the ratio defined when both residual fractions vanish, and $w_j = 0$ when $y_j = 0$. The second objective minimizes the sum of this ratio across all servers:
+\begin{equation}
+\min f_2 = \sum_{j=1}^{M} w_j.
+\label{eq:f2_obj}
+\end{equation}
+
+Expressing both residuals as fractions of their own installed capacity removes the unit mismatch between MIPS and GB, so the ratio in Eq.~\eqref{eq:wastage_j} measures imbalance between the two dimensions rather than the scale difference between them: a host left half-empty in both CPU and memory gives $w_j = \epsilon/(1+\epsilon)$, which is close to zero but not zero, while a host left full in one dimension and empty in the other gives $w_j$ close to one. The numerator $\epsilon$ is what keeps the ratio strictly positive for a balanced host, and because the denominator falls as the host fills, a balanced but nearly full host still carries a small penalty that grows as its remaining capacity shrinks. Because Eq.~\eqref{eq:f2_obj} sums over active hosts, $f_2$ is the total residual imbalance mass across the active set: it is correlated with $f_3$ by construction and is not an independent balance metric, and it discriminates between placements that activate the same number of servers but leave them with different capacity to absorb further virtual machines. That distinction is what serves the energy objective, since headroom on already-active hosts is what allows later consolidation without powering up a new server. Averaging $w_j$ over the active hosts would give a count-independent alternative; the sum is retained because total headroom, not mean headroom, is what the energy objective depends on. The measurements bear this out: at $N = 100$ PABFD activates 35.2 servers against 20.8 for the fewest-server placement of MO-ADE, yet its $f_2$ is 31.5 against 3.9 for MO-ADE's most balanced placement, so $f_2$ is not a restatement of $f_3$; Section~\ref{subsec:robustness} shows that the headroom it rewards reduces overload under demand fluctuation.
+
+Two placements can reach the same value of $w_j$: a host left full in one dimension and empty in the other, and a host left full in both. The first is the imbalance the term is designed to penalise. The second is a perfectly packed host, which holds no residual capacity to manage and therefore offers no headroom for later consolidation; both residual fractions vanish there, and because $\epsilon$ remains in the numerator and the denominator alike, the ratio tends to one. The objective is therefore a headroom-preservation term as much as an imbalance term, and it pulls against $f_1$ and $f_3$: a placement that packs servers tightly minimises power draw and active-server count while accumulating $w_j$ close to one, whereas a placement that spreads load accumulates many small $w_j$. The Pareto front records that trade-off instead of resolving it. Dropping the $\epsilon$ numerator, $w_j = \left|s_{j,\mathrm{cpu}} - s_{j,\mathrm{ram}}\right|$, would isolate imbalance alone and assign zero to a perfectly packed balanced host; the results reported here are those of Eq.~\eqref{eq:wastage_j} throughout, and Section~\ref{subsec:sensitivity} shows that raising $\epsilon$ to $10^{-3}$ leaves MO-ADE ahead of every other method at all three scales tested.
+
+\subsection{Active Physical Machines Count ($f_3$)}
+Consolidating workloads onto fewer powered-on servers reduces idle power draw, cooling demand, and server footprint. The third objective minimizes the total number of active PMs:
+\begin{equation}
+\min f_3 = \sum_{j=1}^{M} y_j, \quad
+y_j =
+\begin{cases}
+1, & \text{if } \sum_{i=1}^{N} x_{ij} \ge 1, \\
+0, & \text{otherwise.}
+\end{cases}
+\label{eq:f3_active_pms}
+\end{equation}
+
+\subsection{Multi-Objective Formulation and Constraints}
+\textbf{MO-ADE} directly optimizes the tri-objective vector $\min \mathbf{F} = (f_1, f_2, f_3)^{\top}$ subject to single-host VM assignment ($\sum_{j=1}^{M} x_{ij} = 1, \; \forall i$), multi-dimensional capacity constraints ($\sum_{i=1}^{N} x_{ij} d_{i,r} \le C_{j,r}, \; \forall j, r$), and active-server linking ($y_j \ge x_{ij}$). No weighting coefficient appears in this formulation: the three objectives are traded off only through the returned Pareto front, from which an operator selects a placement according to the priorities of the moment.
+
+\subsection{Remark on Additional Resource Dimensions}
+CPU and memory are the only resource dimensions enforced as feasibility constraints during placement and repair; storage capacity and network bandwidth are not modelled in the present benchmark, because neither the generated instances nor the decoder carries per-VM storage or bandwidth demands. The second objective $f_2$ therefore measures residual imbalance across the two modelled dimensions ($M = 500$ PMs, $N \in [100, 2{,}000]$ VMs). The formulation extends without structural change: a further resource $r'$ adds one capacity test to lines 6, 9 and 13 of Algorithm~1 and one residual fraction $s_{j,r'}$ to Eq.~\eqref{eq:wastage_j}, whose numerator becomes the spread $\max_r s_{j,r} - \min_r s_{j,r}$ and whose denominator becomes $\sum_r s_{j,r}$. Bandwidth between co-located VMs, live-migration cost and interference require traffic and runtime models that the present static benchmark does not contain; Section~\ref{subsec:robustness} reports overload and migration exposure as proxies, and Section~\ref{subsec:limitations} states what remains outside scope.
+\section{Experimental Results and Analysis}
+\label{sec:experiments}
+
+This section evaluates \textbf{MO-ADE} on a heterogeneous cloud infrastructure of $M = 500$ physical machines across $10$ workload scales from $100$ to $2{,}000$ virtual machines, with $30$ independent instances per scale. It reports the experimental setup and the five baselines, the hypervolume comparison, the raw power and server counts behind it, the statistical tests, convergence and adaptation dynamics, a component ablation, the influence and cost of the decoder, the locality of the encoding, runtime and scalability up to $8{,}000$ VMs, the robustness of the returned placements to demand fluctuation, results on two further workload families, and the sensitivity to the decoder constants.
+
+\subsection{Experimental Setup and Baselines}
+\label{subsec:exp_setup}
+
+The simulation environment models $M = 500$ heterogeneous physical machines grouped into three hardware classes with distinct CPU and memory capacities as well as idle ($P_j^{\text{idle}}$) and maximum ($P_j^{\max}$) power profiles. All algorithms are evaluated across ten workload sizes:
+\[
+N \in \{100, 200, 400, 600, 800, 1{,}000, 1{,}200, 1{,}500, 1{,}800, 2{,}000\},
+\]
+reaching approximately $86\%$ of the aggregate CPU capacity and $63\%$ of the aggregate memory at $N = 2{,}000$ VMs. Each virtual machine requests a CPU share drawn uniformly from $\{200,\dots,850\}$ MIPS and memory drawn uniformly from $\{1,\dots,4\}$ GB, giving mean demands of $525$ MIPS and $2.5$ GB. One instance is generated per workload scale and per run, with seed $1000s + r$ for scale index $s$ and run $r$: every instance draws a fresh demand vector and a fresh ordering of the $500$ servers, and all methods are evaluated on the identical $30$ instances per scale. Table~\ref{tab:instances} lists the server classes. Candidate placements are evaluated jointly across three minimization objectives: power consumption ($f_1$, in Watts), multi-resource residual imbalance ($f_2$), and the number of active physical machines ($f_3$).
+
+\begin{table}[!htbp]
+\centering
+\caption{Server classes of the simulated cluster and their capacities. The capacities of Types~1 and~2 follow the processor ratings of the two HP ProLiant servers used in CloudSim studies~\cite{Beloglazov2012}; memory sizes and power figures are set for this benchmark and are not taken from that reference. No class dominates another in both power and capacity.}
+\label{tab:instances}
+\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{lcccccc}
+\toprule
+Class & Units & CPU (MIPS) & Memory (GB) & $P^{\text{idle}}$ (W) & $P^{\max}$ (W) \\
+\midrule
+Type 1 & 200 & $1{,}860$ & $8$  & $117$ & $250$ \\
+Type 2 & 200 & $2{,}660$ & $16$ & $135$ & $300$ \\
+Type 3 & 100 & $3{,}200$ & $32$ & $160$ & $380$ \\
+\midrule
+Total  & 500 & $1{,}224{,}000$ & $8{,}000$ & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{MO-ADE} is benchmarked against five representative baselines:
+\begin{enumerate}
+    \item \textbf{MODE:} Multi-objective Differential Evolution operating with fixed control parameters ($F = 0.5$, $CR = 0.5$), standard \texttt{DE/\allowbreak rand/1/\allowbreak bin} mutation and parent-only Pareto acceptance (Section~\ref{sec:baseline}).
+    \item \textbf{NSGA-II}~\cite{Deb2002}: Fast non-dominated sorting genetic algorithm employing crowding-distance density estimation, with binary tournament selection, simulated binary crossover ($p_c = 0.9$, $\eta_c = 20$)~\cite{deb1995sbx} and polynomial mutation ($p_m = 1/D$, $\eta_m = 20$)~\cite{deb1996pm}, and $(\mu+\lambda)$ environmental selection.
+    \item \textbf{MOEA/D-DE}~\cite{li2009moeaddde}: decomposition with the same $40$ weight vectors, neighbourhood size $T=10$, $\delta = 0.9$, $n_r = 2$, normalised Tchebycheff aggregation, \texttt{DE/\allowbreak rand/1} with $F = 0.5$ and $CR = 1.0$, and polynomial mutation ($p_m = 1/D$, $\eta_m = 20$). It is the engine of the recent improved-MOEA/D placement method of Wei et al.~\cite{wei2025energy}.
+    \item \textbf{MOGWO}~\cite{mirjalili2016mogwo}: multi-objective grey wolf optimiser with a hypercube-grid archive of $50$ members ($10$ divisions per objective, inflation $0.1$), leader selection biased to sparse cells ($\beta = 4$), removal biased to crowded cells ($\gamma = 2$) and the coefficient $a$ decreasing linearly from $2$ to $0$. It represents the grey-wolf family used by recent placement studies~\cite{feng2025novel}.
+    \item \textbf{PABFD}~\cite{Beloglazov2012}: Power-Aware Best-Fit Decreasing heuristic for energy-conscious VM consolidation; VMs are processed in decreasing CPU demand and each is placed on the feasible host, active or not, with the smallest increase in power, which includes the idle power when the host must be switched on.
+\end{enumerate}
+
+Table~\ref{tab:params} consolidates the configuration of every method.
+
+\begin{table}[!htbp]
+\centering
+\caption{Configuration of all compared methods. All population-based methods use the same $2N$ encoding, decoder, $N_P = 40$, $G = 60$ ($2{,}440$ decoder calls) and an archive of $50$.}
+\label{tab:params}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+{\begin{tabularx}{\textwidth}{@{}l>{\RaggedRight\arraybackslash}p{3.3cm}>{\RaggedRight\arraybackslash}X>{\RaggedRight\arraybackslash}p{3.3cm}@{}}
+\toprule
+\textbf{Method} & \textbf{Variation} & \textbf{Parameters} & \textbf{Selection / archive} \\
+\midrule
+\rowcolor{fBlueT}MO-ADE (proposed) & rand/1 or current-to-pbest/1, binomial crossover & $F_i\sim\mathcal{C}(M_F,0.1)$, $CR_i\sim\mathcal{N}(M_{CR},0.1)$, $H=5$, $p=0.2$, $p_{\min}=0.1$; $T=10$, $\delta=0.9$, $n_r=2$ & Tchebycheff neighbourhood replacement; crowding archive \\
+MOEA/D-DE~\cite{li2009moeaddde} & rand/1, binomial crossover, polynomial mutation & $F=0.5$, $CR=1.0$, $p_m=1/D$, $\eta_m=20$; $T=10$, $\delta=0.9$, $n_r=2$ & Tchebycheff neighbourhood replacement; crowding archive \\
+NSGA-II~\cite{Deb2002} & SBX, polynomial mutation & $p_c=0.9$, $\eta_c=20$, $p_m=1/D$, $\eta_m=20$; binary tournament & $(\mu+\lambda)$ non-dominated sorting + crowding \\
+MOGWO~\cite{mirjalili2016mogwo} & encircling of three leaders & $a$: $2\to 0$; grid 10 per objective, inflation 0.1, $\beta=4$, $\gamma=2$ & hypercube-grid archive (50) \\
+MODE & rand/1, binomial crossover & $F=0.5$, $CR=0.5$ (fixed) & parent-only Pareto acceptance; crowding archive \\
+RK-Random & none (uniform keys) & --- & non-dominated filter; crowding archive \\
+PABFD~\cite{Beloglazov2012} & greedy, decreasing CPU demand & --- & single placement \\
+\bottomrule
+\end{tabularx}}
+\end{table}
+
+To ensure a fair and controlled comparison, all population-based multi-objective algorithms share an identical population size ($NP = 40$), generation budget ($G = 60$, i.e.\ $2{,}440$ decoder calls), external Pareto archive limit ($N_{\text{arch}} = 50$, except that MOGWO keeps its own grid archive of the same size), dual-segment $2N$ continuous representation, and the same capacity-preserving repair decoder across $30$ independent runs per workload scale ($300$ paired samples in total). Solution-set quality in the tri-objective space $(f_1, f_2, f_3)$ is evaluated on the returned archives using the Hypervolume (HV) indicator~\cite{Zitzler1999}, computed over objective values normalized by the per-instance extrema across all compared methods with a fixed reference point $\mathbf{r} = (1.1, 1.1, 1.1)^{\top}$, where higher HV values indicate superior convergence and Pareto spread; with this reference the largest attainable value is $1.1^3 = 1.331$. Because the normalisation depends on which methods are compared, hypervolume values are comparable within one table but not across tables.
+
+\textbf{Implementation and calibration.} All methods, the decoder and the instance generator were implemented in Python~3 with the decoder, PABFD and the dominance routines compiled by Numba, and run single-threaded on the same machine. The control settings of MO-ADE ($H = 5$, $p = 0.2$, $p_{\min} = 0.1$, $T = 10$, $\delta = 0.9$, $n_r = 2$) were fixed on a separate calibration set of $12$ instances at $N \in \{200, 1{,}000, 1{,}800\}$ generated with seeds $50{,}000+N+r$, which do not occur in any experiment reported below. The baselines use the settings recommended by their authors.
+
+\subsection{Hypervolume Comparison Across Workload Scales}
+\label{subsec:hv_results}
+
+Table~\ref{tab:hv_comparison} reports the mean and standard deviation of $\text{HV}$ obtained across all $10$ VM workload scales on $M = 500$ heterogeneous PMs.
+
+\begin{table}[!htbp]
+\centering
+\caption{Mean hypervolume (standard deviation) over $30$ instances per scale on $M = 500$ heterogeneous PMs; best per scale in bold. Superscripts compare each baseline with MO-ADE by a paired Wilcoxon signed-rank test at $\alpha = 0.05$: $+$ MO-ADE significantly better, $\approx$ no significant difference, $-$ MO-ADE significantly worse.}
+\label{tab:hv_comparison}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+{\begin{tabular}{rcccccc}
+\toprule
+VMs ($N$) & \textbf{MO-ADE} & \textbf{MOEA/D-DE} & \textbf{NSGA-II} & \textbf{MOGWO} & \textbf{MODE} & \textbf{PABFD} \\
+\midrule
+100 & $\mathbf{1.1868}\,{\scriptsize(0.032)}$ & $1.1386\,{\scriptsize(0.032)}^{+}$ & $0.0882\,{\scriptsize(0.024)}^{+}$ & $0.1530\,{\scriptsize(0.041)}^{+}$ & $0.4050\,{\scriptsize(0.052)}^{+}$ & $0.0776\,{\scriptsize(0.004)}^{+}$ \\
+200 & $\mathbf{1.1530}\,{\scriptsize(0.019)}$ & $1.1171\,{\scriptsize(0.028)}^{+}$ & $0.0756\,{\scriptsize(0.021)}^{+}$ & $0.1396\,{\scriptsize(0.021)}^{+}$ & $0.3449\,{\scriptsize(0.041)}^{+}$ & $0.0770\,{\scriptsize(0.003)}^{+}$ \\
+400 & $\mathbf{1.1246}\,{\scriptsize(0.021)}$ & $1.1004\,{\scriptsize(0.021)}^{+}$ & $0.0701\,{\scriptsize(0.020)}^{+}$ & $0.1293\,{\scriptsize(0.035)}^{+}$ & $0.2729\,{\scriptsize(0.036)}^{+}$ & $0.0681\,{\scriptsize(0.004)}^{+}$ \\
+600 & $\mathbf{1.0916}\,{\scriptsize(0.017)}$ & $1.0782\,{\scriptsize(0.015)}^{+}$ & $0.0652\,{\scriptsize(0.019)}^{+}$ & $0.1234\,{\scriptsize(0.026)}^{+}$ & $0.2423\,{\scriptsize(0.033)}^{+}$ & $0.0599\,{\scriptsize(0.002)}^{+}$ \\
+800 & $\mathbf{1.0154}\,{\scriptsize(0.026)}$ & $1.0096\,{\scriptsize(0.025)}^{\approx}$ & $0.0631\,{\scriptsize(0.019)}^{+}$ & $0.1243\,{\scriptsize(0.027)}^{+}$ & $0.2141\,{\scriptsize(0.036)}^{+}$ & $0.0696\,{\scriptsize(0.002)}^{+}$ \\
+1{,}000 & $\mathbf{0.9722}\,{\scriptsize(0.023)}$ & $0.9682\,{\scriptsize(0.027)}^{\approx}$ & $0.0680\,{\scriptsize(0.020)}^{+}$ & $0.1450\,{\scriptsize(0.032)}^{+}$ & $0.1955\,{\scriptsize(0.025)}^{+}$ & $0.0742\,{\scriptsize(0.002)}^{+}$ \\
+1{,}200 & $\mathbf{0.9547}\,{\scriptsize(0.027)}$ & $0.9496\,{\scriptsize(0.033)}^{\approx}$ & $0.0732\,{\scriptsize(0.019)}^{+}$ & $0.1731\,{\scriptsize(0.056)}^{+}$ & $0.1845\,{\scriptsize(0.020)}^{+}$ & $0.0744\,{\scriptsize(0.003)}^{+}$ \\
+1{,}500 & $0.8729\,{\scriptsize(0.176)}$ & $\mathbf{0.9295}\,{\scriptsize(0.036)}^{\approx}$ & $0.0980\,{\scriptsize(0.020)}^{+}$ & $0.4187\,{\scriptsize(0.150)}^{+}$ & $0.2362\,{\scriptsize(0.034)}^{+}$ & $0.0696\,{\scriptsize(0.003)}^{+}$ \\
+1{,}800 & $\mathbf{0.9644}\,{\scriptsize(0.086)}$ & $0.9380\,{\scriptsize(0.048)}^{+}$ & $0.1365\,{\scriptsize(0.029)}^{+}$ & $0.6040\,{\scriptsize(0.173)}^{+}$ & $0.3332\,{\scriptsize(0.043)}^{+}$ & $0.0802\,{\scriptsize(0.004)}^{+}$ \\
+2{,}000 & $\mathbf{1.0429}\,{\scriptsize(0.064)}$ & $0.9647\,{\scriptsize(0.076)}^{+}$ & $0.2416\,{\scriptsize(0.068)}^{+}$ & $0.7274\,{\scriptsize(0.112)}^{+}$ & $0.6279\,{\scriptsize(0.092)}^{+}$ & $0.0868\,{\scriptsize(0.007)}^{+}$ \\
+\midrule
+\textbf{Mean} & $\mathbf{1.0379}$ & $1.0194$ & $0.0980$ & $0.2738$ & $0.3056$ & $0.0737$ \\
+$+/\approx/-$ & --- & 6/4/0 & 10/0/0 & 10/0/0 & 10/0/0 & 10/0/0 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+{As shown in Table~\ref{tab:hv_comparison}, \textbf{MO-ADE} attains the highest mean hypervolume at nine of the ten scales and the highest mean over the grid, 1.0379 against 1.0194 for MOEA/D-DE, 0.3056 for MODE, 0.2738 for MOGWO, 0.0980 for NSGA-II and 0.0737 for PABFD. Against fixed-parameter \textbf{MODE}, \textbf{MOGWO}, \textbf{NSGA-II} and \textbf{PABFD} the difference is significant at every scale. MOEA/D-DE is the only close competitor: MO-ADE is significantly better at $N = 100$--$600$ and at $N = 1{,}800$ and $2{,}000$, and the two are statistically indistinguishable at $N = 800$--$1{,}500$. At $N = 1{,}500$ MOEA/D-DE has the higher mean (0.9295 against 0.8729) because MO-ADE stalls in a minority of runs, which also explains its standard deviation of 0.176 at that scale; Section~\ref{subsec:limitations} returns to this. Figure~\ref{fig:results} shows the same comparison graphically.
+
+The weak showing of NSGA-II deserves an explanation, because it is a strong general-purpose method. Its variation operators are simulated binary crossover and polynomial mutation with the standard distribution indices; with $p_m = 1/D$ they perturb a handful of the $D = 200$--$4{,}000$ keys per offspring, so within $2{,}440$ evaluations NSGA-II explores a narrow neighbourhood of its random initial population, whereas differential mutation moves every inherited key by a population-scaled step. Its fronts in Fig.~\ref{fig:fronts} sit at the high-power, many-server end of the objective space for that reason.
+\par}
+
+{The hypervolume values also vary with scale in a non-monotonic way, and this deserves a comment. Hypervolume here is computed on per-instance min-max normalised objectives, with the extrema taken across the compared methods at that scale, so it measures each method's position within the range the compared methods span rather than absolute quality. At intermediate scales the methods are furthest apart in raw objective values: at $N = 1{,}200$ the lowest power found by any method is 77.1\,kW and the highest is 97.9\,kW, while at $N = 2{,}000$ the corresponding values are 128.6 and 132.4\,kW. As the cluster saturates, this span collapses, the normalised coordinates of all methods move toward the same region, and the hypervolumes rise again. The consequence is that hypervolume magnitudes should not be compared across scales, only rankings within a scale; Section~\ref{subsec:raw} reports the raw objectives, which can be compared directly.
+\par}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{Figure3_hvbar.pdf}
+  \caption{Mean hypervolume of the six methods at each workload scale (error bars: one standard deviation over $30$ instances), from Table~\ref{tab:hv_comparison}. MO-ADE attains the highest mean at every scale except $N = 1{,}500$, where MOEA/D-DE is ahead and the difference is not significant.}
+  \label{fig:results}
+\end{figure}
+
+\subsection{Power, Server Count and the Trade-off Behind the Indicator}
+\label{subsec:raw}
+
+{Hypervolume summarises a front in one number, so Table~\ref{tab:raw} reports the two operational quantities behind it: the lowest total power and the smallest number of active servers present in each method's returned archive, averaged over the $30$ instances. Because every member of an archive is a complete feasible placement, each figure corresponds to a placement an operator could deploy. Table~\ref{tab:f2} reports the lowest imbalance $f_2$ in the same way.
+
+\begin{table}[!htbp]
+\centering
+\caption{Lowest total power (kW) and fewest active PMs found in the returned archive, mean over $30$ instances; best per scale in bold. PABFD returns a single placement.}
+\label{tab:raw}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+{\begin{tabular}{r cccccc cccccc}
+\toprule
+ & \multicolumn{6}{c}{Minimum power $f_1$ (kW)} & \multicolumn{6}{c}{Minimum active PMs $f_3$} \\
+\cmidrule(lr){2-7}\cmidrule(lr){8-13}
+$N$ & MO-ADE & MOEA/D & NSGA-II & MOGWO & MODE & PABFD & MO-ADE & MOEA/D & NSGA-II & MOGWO & MODE & PABFD \\
+\midrule
+100 & \textbf{6.26} & 6.36 & 12.80 & 12.06 & 10.16 & 7.88 & \textbf{20.8} & 21.3 & 70.7 & 64.6 & 50.0 & 35.2 \\
+200 & \textbf{12.71} & 12.83 & 24.95 & 23.53 & 20.49 & 15.66 & \textbf{42.6} & 43.3 & 135.4 & 124.1 & 101.4 & 69.5 \\
+400 & \textbf{25.33} & 25.49 & 45.18 & 42.98 & 39.23 & 31.11 & \textbf{85.2} & 86.8 & 235.3 & 218.0 & 190.1 & 138.5 \\
+600 & \textbf{38.30} & 38.46 & 61.84 & 59.22 & 55.36 & 46.36 & \textbf{129.9} & 131.5 & 307.6 & 287.1 & 258.0 & 204.1 \\
+800 & \textbf{51.35} & 51.49 & 75.79 & 72.91 & 69.69 & 57.93 & \textbf{174.5} & 175.9 & 359.4 & 336.5 & 312.3 & 238.5 \\
+1{,}000 & \textbf{64.18} & 64.41 & 87.62 & 84.17 & 82.34 & 69.62 & \textbf{218.1} & 220.2 & 395.3 & 368.9 & 354.4 & 275.8 \\
+1{,}200 & \textbf{77.06} & 77.27 & 97.91 & 94.08 & 93.48 & 81.63 & \textbf{262.6} & 264.5 & 419.7 & 390.6 & 385.8 & 316.3 \\
+1{,}500 & 97.25 & \textbf{96.26} & 111.97 & 104.37 & 107.83 & 99.71 & 337.4 & \textbf{329.9} & 448.8 & 392.1 & 418.2 & 379.3 \\
+1{,}800 & \textbf{115.79} & 115.85 & 124.57 & 118.69 & 121.57 & 116.74 & \textbf{397.1} & 397.7 & 464.9 & 420.7 & 443.0 & 424.2 \\
+2{,}000 & \textbf{128.65} & 128.81 & 132.43 & 129.64 & 130.19 & 128.79 & \textbf{440.9} & 442.4 & 471.6 & 449.5 & 453.9 & 454.6 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+MO-ADE returns the lowest-power and the fewest-server placement at every scale except $N = 1{,}500$, where MOEA/D-DE is lower by about $1\%$. Relative to PABFD, the lowest-power placement of MO-ADE draws 20.6\% less power at $N = 100$, 17.4\% less at $N = 600$, 5.6\% less at $N = 1{,}200$ and 0.1\% less at $N = 2{,}000$, and uses between 3\% and 41\% fewer servers over the same range. The saving shrinks with load because at $86\%$ CPU utilisation every method must switch on nearly the whole cluster, leaving little room for consolidation. This is the trend expected from the capacity arithmetic, and the power values in Tables~\ref{tab:raw} and in Fig.~\ref{fig:fronts} come from the same archives as the hypervolumes of Table~\ref{tab:hv_comparison}.
+
+PABFD is not only beaten on power: a single member of MO-ADE's archive dominates the PABFD placement on all three objectives simultaneously in 282 of the $300$ instances, including all $30$ instances at every scale from $N = 100$ to $1{,}200$. Greedy best-fit in decreasing order switches on the server class with the lowest idle power, Type~1, whose idle draw per MIPS of capacity ($117/1{,}860 = 0.063$\,W) is higher than that of Type~3 ($160/3{,}200 = 0.050$\,W). The population-based search is not tied to that local rule and consolidates onto the larger hosts. Figure~\ref{fig:savings} shows both savings across all ten scales: MO-ADE and MOEA/D-DE are the only methods that improve on PABFD at any scale, and the other population-based methods remain below it until the cluster saturates.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{Figure4_savings.pdf}
+  \caption{Relative saving of the lowest-power placement (a) and of the fewest-server placement (b) found by each population-based method, with respect to the single PABFD placement on the same instance (mean over 30 instances). Values below zero (shaded) are worse than PABFD.}
+  \label{fig:savings}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\caption{Lowest residual imbalance $f_2$ in the returned archive, mean over $30$ instances; best per scale in bold.}
+\label{tab:f2}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+{\begin{tabular}{rcccccc}
+\toprule
+$N$ & MO-ADE & MOEA/D & NSGA-II & MOGWO & MODE & PABFD \\
+\midrule
+100 & 3.9 & 4.6 & 4.7 & 4.8 & \textbf{3.8} & 31.5 \\
+200 & 9.4 & 10.5 & 10.6 & 10.5 & \textbf{9.0} & 64.6 \\
+400 & 24.4 & 26.5 & \textbf{23.3} & 24.7 & 23.8 & 131.8 \\
+600 & 43.4 & 45.6 & \textbf{39.8} & 43.1 & 42.6 & 192.9 \\
+800 & 65.6 & 68.0 & \textbf{59.9} & 64.8 & 64.3 & 214.7 \\
+1{,}000 & 90.9 & 94.8 & \textbf{83.1} & 89.7 & 91.3 & 252.0 \\
+1{,}200 & 120.1 & 124.1 & \textbf{109.8} & 119.8 & 120.9 & 290.0 \\
+1{,}500 & 171.4 & 175.0 & \textbf{156.0} & 174.7 & 174.1 & 344.3 \\
+1{,}800 & 240.7 & 242.9 & \textbf{223.5} & 242.9 & 241.2 & 378.3 \\
+2{,}000 & 289.9 & 293.9 & \textbf{276.7} & 293.8 & 290.7 & 407.9 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Table~\ref{tab:f2} shows the other side of the trade-off. NSGA-II and MODE reach the lowest imbalance at most scales, and they do so by spreading load over many servers: the NSGA-II placement with the lowest $f_2$ at $N = 600$ uses 336 servers and 65.7\,kW, against 297 servers and 60.7\,kW for the most balanced MO-ADE placement. The fronts in Fig.~\ref{fig:fronts} make the geometry explicit. MO-ADE and MOEA/D-DE cover the low-power, low-server region and extend into the balanced region, whereas NSGA-II, MODE and MOGWO occupy the high-power end, and the PABFD point lies above the MO-ADE front in both projections. A lower CPU utilisation is therefore not presented here as a virtue: the low-power end of the MO-ADE front is the tightest packing found by any method, and the balanced end trades power for headroom at a rate that the front makes visible. Section~\ref{subsec:robustness} shows what that headroom buys under demand fluctuation.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{Figure5_fronts.pdf}
+  \caption{Returned archives of all methods on the first instance at $N = 200$ (top) and $N = 1{,}000$ (bottom), projected on power versus active PMs (left) and power versus imbalance (right). The PABFD placement (star) is dominated by members of the MO-ADE and MOEA/D-DE archives.}
+  \label{fig:fronts}
+\end{figure}
+\par}
+
+\subsection{Non-Parametric Statistical Analysis}
+\label{subsec:statistical_tests}
+
+To evaluate whether the observed performance differences are statistically significant without assuming parametric normality, we report two non-parametric analyses that answer different questions, and we do not treat either as a substitute for the other, following the methodology of Derrac et al.~\cite{Derrac2011}. The primary analysis takes the individual experimental instance as the unit of analysis: the ten $6 \times 30$ hypervolume blocks are pooled into a $6 \times 300$ matrix, and the six methods are compared with a Friedman omnibus test~\cite{Friedman1937} over the $300$ instances and with Wilcoxon signed-rank tests~\cite{Wilcoxon1945} on the $300$ paired instances against \textbf{MO-ADE}, computed with the normal approximation, which is accurate at this sample size. The second analysis is a conservative cross-check: it blocks by workload scale, reduces each scale to its mean over the $30$ runs, and applies the same two tests to the ten paired scale means, with exact null distributions. The pooled test asks whether \textbf{MO-ADE} wins on an instance drawn from the same generator, which is the question a practitioner faces when the instance is not known in advance, and its $300$ pairs give it the power to resolve small but consistent differences. The blocked test asks whether one method is consistently better across scales, weights each scale equally, and removes any dependence between runs that share a workload scale, but with ten units it is deliberately low-powered: $1.9531 \times 10^{-3}$ is the smallest two-sided value it can produce. Both families are adjusted for multiple comparisons with the Holm procedure~\cite{holm1979}. Table~\ref{tab:stat_tests} reports both families of tests at significance level $\alpha = 0.05$.
+
+\begin{table}[!htbp]
+\centering
+\caption{Non-parametric comparison against \textbf{MO-ADE} on hypervolume at $\alpha = 0.05$. Mean ranks (six is best) pooled over the $300$ instances and blocked over the ten scale means; mean HV difference (MO-ADE minus baseline); instances and scales on which MO-ADE is higher; Holm-adjusted Wilcoxon $p$-values, pooled (normal approximation) and blocked (exact).}
+\label{tab:stat_tests}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+{\begin{tabular}{lccccccc}
+\toprule
+\textbf{Algorithm} & \makecell{\textbf{Pooled}\\\textbf{rank}} & \makecell{\textbf{Blocked}\\\textbf{rank}} & \makecell{\textbf{Mean HV}\\\textbf{diff.}} & \makecell{\textbf{Instance}\\\textbf{wins}} & \makecell{\textbf{Pooled}\\\textbf{Holm }$p$} & \makecell{\textbf{Scale}\\\textbf{wins}} & \makecell{\textbf{Blocked}\\\textbf{Holm }$p$} \\
+\midrule
+\textbf{MO-ADE} & $\mathbf{5.7267}$ & $5.90$ & --- & --- & --- & --- & --- \\
+MOEA/D & $5.2667$ & $5.10$ & $+0.0185$ & 220/300 & $5.93 \times 10^{-21}$ & 9/10 & $0.0645$ \\
+MODE & $3.6800$ & $3.70$ & $+0.7322$ & 300/300 & $3.04 \times 10^{-50}$ & 10/10 & $0.0098$ \\
+MOGWO & $3.3233$ & $3.30$ & $+0.7641$ & 298/300 & $3.04 \times 10^{-50}$ & 10/10 & $0.0098$ \\
+NSGA-II & $1.6267$ & $1.60$ & $+0.9399$ & 300/300 & $3.04 \times 10^{-50}$ & 10/10 & $0.0098$ \\
+PABFD & $1.3767$ & $1.40$ & $+0.9641$ & 300/300 & $3.04 \times 10^{-50}$ & 10/10 & $0.0098$ \\
+\bottomrule
+\end{tabular}}
+
+\vspace{3pt}
+\begin{minipage}{\linewidth}
+\footnotesize
+\raggedright
+Friedman omnibus: pooled over $300$ instances $\chi^2 = 1385.20$, $\mathrm{df} = 5$, $p < 10^{-200}$; blocked by workload scale $\chi^2 = 46.91$, $\mathrm{df} = 5$, $p = 5.91 \times 10^{-9}$. With ten blocks $1.9531 \times 10^{-3}$ is the smallest two-sided exact value attainable, so the blocked entries of $0.0098$ (that value multiplied by five, the Holm factor of the smallest of five $p$-values, and carried forward by monotonicity) bound the evidence rather than estimate a precise probability.\par
+\end{minipage}
+\end{table}
+
+{The Friedman omnibus test rejects equality of the six methods in both analyses, and the two analyses order the methods identically: MO-ADE, MOEA/D-DE, MODE, MOGWO, NSGA-II and PABFD. MO-ADE has the best mean rank in both, 5.7267 pooled and 5.90 blocked.
+
+Against MODE, MOGWO, NSGA-II and PABFD the two analyses agree. Pooled, MO-ADE attains the higher hypervolume on $300$, 298, $300$ and $300$ of the $300$ instances respectively, with Holm-adjusted $p \le 3.04 \times 10^{-50}$; blocked, it is higher at all ten scales in every comparison, with Holm-adjusted $p = 0.0098$, the smallest value the blocked test can produce after Holm adjustment over five comparisons.
+
+Against MOEA/D-DE the two analyses differ in strength, and the difference is informative. Pooled, MO-ADE attains the higher hypervolume on 220 of the $300$ instances, with a mean difference of +0.0185 and Holm-adjusted $p = 5.93 \times 10^{-21}$. Blocked, it is ahead at nine of the ten scale means, but the single reversal at $N = 1{,}500$ is large enough that the exact test returns $p = 0.0645$, above $\alpha$. The pooled statement is the one relevant to a practitioner facing a new instance from this generator; the blocked statement says that the advantage over MOEA/D-DE is consistent in sign but small in magnitude, and we claim no more than that.
+
+Figure~\ref{fig:cd} summarises the pooled ranking as a critical-difference diagram~\cite{demsar2006}. With six methods and $300$ instances the Nemenyi critical difference at $\alpha = 0.05$ is $0.435$; MO-ADE (mean rank $1.27$) and MOEA/D-DE ($1.73$) are separated by more than this distance, whereas MODE and MOGWO, and NSGA-II and PABFD, form two groups whose members are not distinguishable from each other.
+\par}
+
+{As an independent check on the indicator itself, we also computed the inverted generational distance (IGD)~\cite{coello2005igd} against the non-dominated union of the six methods' archived fronts at each scale, expressed in the same normalised objective space used for hypervolume (Table~\ref{tab:igd}). The ordering agrees with the hypervolume result: MO-ADE has the lowest mean IGD over the grid (0.0436 against 0.0484 for MOEA/D-DE and between 0.3876 and 0.9162 for the other methods), MO-ADE and MOEA/D-DE share the lowest value across scales, and every other method is an order of magnitude farther from the reference front.
+\par}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.92\linewidth]{Figure6_cd.pdf}
+  \caption{Critical-difference diagram of the pooled hypervolume ranks over $300$ instances, shown with rank $1$ as best ($7$ minus the ranks of Table~\ref{tab:stat_tests}). Methods joined by a thick bar are not significantly different by the Nemenyi test at $\alpha = 0.05$ (CD $= 0.435$).}
+  \label{fig:cd}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\caption{Mean IGD over $30$ instances per scale against the non-dominated union of all archives (lower is better; best in bold).}
+\label{tab:igd}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+{\begin{tabular}{rcccccc}
+\toprule
+$N$ & MO-ADE & MOEA/D & NSGA-II & MOGWO & MODE & PABFD \\
+\midrule
+100 & $\mathbf{0.0152}$ & $0.0431$ & $0.8569$ & $0.7315$ & $0.4293$ & $0.8677$ \\
+200 & $\mathbf{0.0115}$ & $0.0328$ & $0.8531$ & $0.7165$ & $0.4515$ & $0.8556$ \\
+400 & $\mathbf{0.0320}$ & $0.0380$ & $0.7462$ & $0.6350$ & $0.4603$ & $0.9140$ \\
+600 & $0.0429$ & $\mathbf{0.0370}$ & $0.6718$ & $0.5710$ & $0.4270$ & $0.9352$ \\
+800 & $0.0352$ & $\mathbf{0.0331}$ & $0.6555$ & $0.5467$ & $0.4339$ & $0.9067$ \\
+1{,}000 & $0.0386$ & $\mathbf{0.0378}$ & $0.5843$ & $0.4691$ & $0.4094$ & $0.9364$ \\
+1{,}200 & $\mathbf{0.0312}$ & $0.0365$ & $0.5532$ & $0.4142$ & $0.3963$ & $0.9348$ \\
+1{,}500 & $0.0538$ & $\mathbf{0.0443}$ & $0.5031$ & $0.2271$ & $0.3435$ & $0.9183$ \\
+1{,}800 & $\mathbf{0.0577}$ & $0.0658$ & $0.4895$ & $0.1828$ & $0.3222$ & $0.9317$ \\
+2{,}000 & $0.1179$ & $\mathbf{0.1160}$ & $0.4160$ & $0.1739$ & $0.2022$ & $0.9619$ \\
+\midrule
+\textbf{Mean} & $\mathbf{0.0436}$ & $0.0484$ & $0.6330$ & $0.4668$ & $0.3876$ & $0.9162$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Convergence and Adaptation Dynamics}
+\label{subsec:dynamics}
+
+{Figure~\ref{fig:conv} plots the hypervolume of each method's archive against the number of decoder calls at three scales, normalised with the extrema of the final archives of that instance. MOEA/D-DE rises fastest in the first $250$ calls: with $CR = 1$ every trial inherits the whole mutant, and the clipping of Eq.~\eqref{eq:clip} then pushes many host keys to the boundary; this concentrates preferred hosts and is the likely reason the decoder consolidates so quickly under it. MO-ADE starts more slowly, which is consistent with its memories beginning at $M_F = M_{CR} = 0.5$ and first having to learn larger steps (Fig.~\ref{fig:dynamics}), but it keeps improving after MOEA/D-DE has levelled off, finishes level with it at $N = 1{,}000$ and ahead of it at $N = 200$ and $N = 2{,}000$. NSGA-II, MOGWO and MODE plateau far below.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{Figure7_convergence.pdf}
+  \caption{Mean archive hypervolume versus decoder calls (30 instances) at $N = 200$, $1{,}000$ and $2{,}000$.}
+  \label{fig:conv}
+\end{figure}
+
+Figure~\ref{fig:dynamics} shows what the adaptation learns. The memory $M_F$ climbs from $0.5$ to about $0.9$ within $20$ generations at every scale and then settles at about $0.85$, so successful trials take large differential steps early. The memory $M_{CR}$ stays near $0.5$ for the first $20$ generations and then falls to between 0.06 and 0.21 by generation $60$, falling earliest at the largest scale: once the front has formed, the trials that still improve a subproblem change few keys. These trajectories are not imposed by a schedule; they are the improvement-weighted record of which parameter values produced replacements. The strategy probability $p_1$ fluctuates around $0.5$ without a persistent trend, which anticipates the ablation result that the two operators contribute similar improvement in this setting.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{Figure8_dynamics.pdf}
+  \caption{Learned control parameters (mean of the success-history memories) and the probability of choosing DE/rand/1, averaged over $30$ instances at four scales.}
+  \label{fig:dynamics}
+\end{figure}
+\par}
+
+\subsection{Ablation of the MO-ADE Components}
+\label{subsec:ablation}
+
+{To separate the contribution of each component, MO-ADE was compared on all $300$ instances with five variants that share the encoding, decoder, archive and budget: \emph{w/o-PA} fixes $F = 0.5$ and $CR = 0.5$ and keeps everything else; \emph{w/o-SS} draws the two operators with fixed probability $0.5$; \emph{jDE-PA} replaces the success-history memories by the self-adaptive refresh of jDE~\cite{Brest2006} ($\tau = 0.1$, $F \in [0.1, 1]$, $CR \in [0,1]$, new values retained only by successful trials), which tests an alternative adaptive mechanism; \emph{Pareto-acc} replaces decomposition-guided replacement by parent-only Pareto acceptance as used in MODE; and MODE removes all of these. Table~\ref{tab:ablation} reports the hypervolume, normalised over the six variants.
+
+\begin{table}[!htbp]
+\centering
+\caption{Ablation: mean hypervolume over $30$ instances per scale, normalised over the six variants (best in bold). The last two rows give the mean difference from MO-ADE and the Holm-adjusted pooled Wilcoxon $p$-value over $300$ instances.}
+\label{tab:ablation}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+{\begin{tabular}{rcccccc}
+\toprule
+$N$ & MO-ADE & w/o-PA & w/o-SS & jDE-PA & Pareto-acc & MODE \\
+\midrule
+100 & $0.9460$ & $0.7916$ & $\mathbf{0.9709}$ & $0.9594$ & $0.5714$ & $0.2128$ \\
+200 & $0.8684$ & $0.6655$ & $0.8682$ & $\mathbf{0.8767}$ & $0.5122$ & $0.2094$ \\
+400 & $0.7988$ & $0.5808$ & $\mathbf{0.8045}$ & $0.7972$ & $0.4752$ & $0.1930$ \\
+600 & $0.7421$ & $0.5732$ & $0.7440$ & $\mathbf{0.7494}$ & $0.4528$ & $0.1806$ \\
+800 & $\mathbf{0.7132}$ & $0.5753$ & $0.7123$ & $0.7115$ & $0.4122$ & $0.1767$ \\
+1{,}000 & $0.6805$ & $0.4605$ & $0.6854$ & $\mathbf{0.6885}$ & $0.4209$ & $0.1621$ \\
+1{,}200 & $0.6808$ & $0.4291$ & $0.6835$ & $\mathbf{0.6890}$ & $0.4472$ & $0.1633$ \\
+1{,}500 & $0.6676$ & $0.5069$ & $0.6743$ & $\mathbf{0.7059}$ & $0.5230$ & $0.2102$ \\
+1{,}800 & $0.7993$ & $0.7172$ & $0.8015$ & $\mathbf{0.8353}$ & $0.6960$ & $0.3091$ \\
+2{,}000 & $0.8989$ & $0.7138$ & $0.8995$ & $\mathbf{0.9495}$ & $0.7649$ & $0.5263$ \\
+\midrule
+\textbf{Mean} & $0.7796$ & $0.6014$ & $0.7844$ & $\mathbf{0.7962}$ & $0.5276$ & $0.2344$ \\
+Diff. vs MO-ADE & --- & $-0.1782$ & $+0.0049$ & $+0.0167$ & $-0.2520$ & $-0.5452$ \\
+Pooled $p$ (Holm) & --- & $1.63{\times}10^{-47}$ & $0.094$ & $0.001$ & $2.06{\times}10^{-49}$ & $3.04{\times}10^{-50}$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.85\linewidth]{Figure9_ablation.pdf}
+  \caption{Effect of removing or replacing each component: mean hypervolume difference from MO-ADE over $300$ instances with $95\%$ bootstrap confidence intervals. Red: significant loss; grey: interval contains zero; blue: significant gain.}
+  \label{fig:ablation}
+\end{figure}
+
+Three findings follow, visualised in Fig.~\ref{fig:ablation}. First, \emph{decomposition-guided acceptance is the largest single contribution}: reverting to parent-only acceptance lowers mean hypervolume by 0.2520 and is worse on 291 of $300$ instances. The same change explains why parent-only acceptance yields sparse fronts: under it the returned archive holds 13.4--24.7 solutions per run, against 23.8--35.8 for MO-ADE and 20.2--25.8 for NSGA-II, so MO-ADE now returns the denser front. Second, \emph{feedback-driven parameter adaptation is the second contribution}: fixing $F$ and $CR$ lowers hypervolume by 0.1782 and is worse on 289 of $300$ instances, and the effect is present at every scale. Third, \emph{which adaptation scheme is used, and whether the operator choice is adapted, matter much less}. Replacing the success-history memories by jDE self-adaptation raises mean hypervolume by 0.0167, a small but significant difference (Holm-adjusted $p = 0.0010$) concentrated at $N \ge 1{,}500$; fixing the operator probabilities changes it by +0.0049, which is not significant ($p = 0.094$). Both adaptive schemes therefore deliver the gain over fixed parameters, and in this setting the two mutation operators yield similar improvement per trial, as the flat $p_1$ trajectories in Fig.~\ref{fig:dynamics} already suggested. We keep the success-history scheme as the reference design because it was selected on the calibration set before the evaluation instances were run, and report the jDE result as an equally valid configuration rather than tuning the method on the test data.
+\par}
+
+\subsection{Decoder Activation, Influence and Runtime Overhead}
+\label{subsec:decoder_overhead}
+
+Because continuous evolutionary variation can produce candidate assignments that exceed host CPU or memory limits, the feasibility-preserving decoder repairs infeasible mappings prior to objective evaluation. Table~\ref{tab:repair_frequency} reports, for MO-ADE, the percentage of evaluated vectors that required at least one repair and the mean number of reassigned VMs per vector. It also answers a sharper question raised by the design: does the decoder, rather than the search, produce the reported quality? To test this, the decoder was applied to $2{,}440$ uniformly random key vectors per instance (\emph{RK-Random}), the same number of decoder calls every method receives, and the resulting archive was compared with MO-ADE and PABFD.
+
+\begin{table}[!htbp]
+\centering
+\caption{Decoder influence and activation ($M = 500$ PMs, mean over $30$ instances). HV is normalised over the three methods shown. Repair columns refer to the trial vectors evaluated by MO-ADE.}
+\label{tab:repair_frequency}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+{\begin{tabular}{rccccccc}
+\toprule
+ & \multicolumn{3}{c}{HV} & \multicolumn{2}{c}{Min.\ active PMs} & \multicolumn{2}{c}{MO-ADE repair activity} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+$N$ & MO-ADE & RK-Random & PABFD & RK-Random & MO-ADE & \makecell{Vectors\\repaired (\%)} & \makecell{VMs reassigned\\per vector} \\
+\midrule
+100 & $1.2136$ & $0.0643$ & $0.0827$ & 80.3 & 20.8 & $97.83$ & $52.2$ (52.2\%) \\
+200 & $1.1821$ & $0.0573$ & $0.0809$ & 149.0 & 42.6 & $99.16$ & $106.7$ (53.3\%) \\
+400 & $1.1547$ & $0.0548$ & $0.0718$ & 253.0 & 85.2 & $100.00$ & $216.9$ (54.2\%) \\
+600 & $1.1302$ & $0.0562$ & $0.0635$ & 324.2 & 129.9 & $100.00$ & $331.7$ (55.3\%) \\
+800 & $1.0631$ & $0.0547$ & $0.0726$ & 375.2 & 174.5 & $100.00$ & $449.7$ (56.2\%) \\
+1{,}000 & $1.0211$ & $0.0515$ & $0.0762$ & 410.0 & 218.1 & $100.00$ & $564.3$ (56.4\%) \\
+1{,}200 & $1.0049$ & $0.0496$ & $0.0761$ & 434.5 & 262.6 & $100.00$ & $687.3$ (57.3\%) \\
+1{,}500 & $0.9860$ & $0.0561$ & $0.0783$ & 459.4 & 337.4 & $100.00$ & $797.8$ (53.2\%) \\
+1{,}800 & $1.0445$ & $0.0712$ & $0.0817$ & 473.4 & 397.1 & $100.00$ & $1042.0$ (57.9\%) \\
+2{,}000 & $1.1353$ & $0.1269$ & $0.0893$ & 479.3 & 440.9 & $100.00$ & $1108.0$ (55.4\%) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+{The decoder alone does not produce good placements. Random keys decoded by the same procedure reach a hypervolume of 0.050--0.127, below even PABFD at most scales, against 0.986--1.214 for MO-ADE, and they switch on 80.3 servers at $N = 100$ where MO-ADE needs 20.8. The search, not the repair rule, is responsible for the consolidation.
+
+The repair columns show how the search achieves it. From $N = 400$ onward every trial vector requires repair, and roughly half of the VMs in each trial are reassigned by the decoder rather than placed on their preferred host. This is not a failure of the encoding but the mechanism the search learns to exploit: preferred-host keys that coincide, or that the clipping of Eq.~\eqref{eq:clip} has driven to the boundary, send many VMs to the same host, the first of them is placed there, and the rest are reassigned by Eq.~\eqref{eq:repairactive} to already active hosts. The search thereby chooses which VMs keep an explicit host and in which order the remaining VMs are packed, and the decoder supplies feasibility and the local packing rule. The random-key baseline uses the same decoder with the same amount of repair and cannot reproduce the result, which is the evidence that the search outcome is not dominated by the repair. No capacity violation and no unplaced VM occurred in any evaluated solution of any method.
+\par}
+
+\subsection{Locality of the Random-Key Encoding}
+\label{subsec:locality}
+
+{A continuous variation operator is only useful if small changes in the keys produce small changes in the placement. Table~\ref{tab:locality} measures this directly. For $200$ random key vectors per scale, $k$ keys of one segment were perturbed by Gaussian noise ($\sigma = 0.1$, clipped to $[0,1]$), both vectors were decoded, and the fraction of VMs whose host changed, the relative change in power and the change in active-server count were recorded. Two unrelated random vectors, for reference, place 99.8\% of VMs on different hosts.
+
+\begin{table}[!htbp]
+\centering
+\caption{Locality of the encoding: effect of perturbing $k$ keys ($\sigma = 0.1$) on the decoded placement, mean over $200$ random vectors. Two independent random vectors differ in 99.8\% of assignments.}
+\label{tab:locality}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+{\begin{tabular}{llccccccccc}
+\toprule
+ & & \multicolumn{3}{c}{$N = 200$} & \multicolumn{3}{c}{$N = 1{,}000$} & \multicolumn{3}{c}{$N = 2{,}000$} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}
+Segment & $k$ & \makecell{VMs\\moved (\%)} & $|\Delta f_1|$ (\%) & $|\Delta f_3|$ & \makecell{VMs\\moved (\%)} & $|\Delta f_1|$ (\%) & $|\Delta f_3|$ & \makecell{VMs\\moved (\%)} & $|\Delta f_1|$ (\%) & $|\Delta f_3|$ \\
+\midrule
+Host keys & 1 & 0.50 & 0.226 & 0.43 & 0.44 & 0.042 & 0.28 & 8.58 & 0.009 & 0.06 \\
+ & 10 & 5.08 & 0.750 & 1.59 & 3.22 & 0.162 & 1.09 & 18.13 & 0.032 & 0.26 \\
+ & 100 & 49.92 & 2.725 & 5.93 & 17.81 & 0.543 & 3.71 & 30.57 & 0.140 & 1.33 \\
+\midrule
+Order keys & 1 & 0.00 & 0.000 & 0.00 & 0.05 & 0.000 & 0.00 & 3.02 & 0.001 & 0.00 \\
+ & 10 & 0.01 & 0.000 & 0.00 & 0.51 & 0.002 & 0.00 & 12.32 & 0.005 & 0.00 \\
+ & 100 & 0.14 & 0.000 & 0.00 & 3.25 & 0.009 & 0.00 & 20.95 & 0.006 & 0.00 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+At light and moderate load the encoding is strongly local: at $N = 200$ perturbing one host key moves about one VM and perturbing ten moves about ten, and at $N = 1{,}000$ the corresponding numbers are about four and thirty, a small fraction of the $1{,}000$ VMs; the number of reassignments grows roughly in proportion to the number of keys changed. Ordering keys have an even smaller effect because swapping the order of two VMs rarely changes where either ends up. At $N = 2{,}000$, near saturation, one host key moves 8.6\% of VMs because a changed assignment alters the residual capacities seen by every later VM and the repair rule propagates the change. The objective vector remains local even then: the power changes by 0.009\% and the server count by 0.06 on average for a one-key change, and by at most 0.14\% for a hundred keys. Neighbourhoods in key space therefore map to neighbourhoods in objective space at every scale, which is the property differential variation relies on, while the assignment-level cascade at saturation explains why the search becomes harder, and the hypervolume more variable, at the largest scales.
+\par}
+
+\subsection{Runtime and Scalability}
+\label{subsec:runtime}
+
+{Table~\ref{tab:runtime} reports the mean wall-clock time of one complete run ($2{,}440$ decoder calls) for every method. All population-based methods spend most of their time in the decoder: at $N = 2{,}000$ the random-key baseline, which does nothing but decode, takes 2.29\,s against 2.70\,s for MO-ADE, so the decomposition, the adaptation and the archive together add about 18\% at that scale. At small scales the per-trial Python overhead of the DE loop dominates and MO-ADE and MOEA/D-DE take about $0.3$\,s against $0.1$\,s for NSGA-II; in absolute terms all population-based methods finish one run in under three seconds at $N = 2{,}000$. PABFD places a full instance in about one millisecond, a speed no population-based method approaches, but as Table~\ref{tab:raw} shows it does so at up to 20.6\% higher power.
+
+\begin{table}[!h]
+\centering
+\caption{Mean wall-clock time (s) per run of $2{,}440$ decoder calls, single thread ($M = 500$ PMs, 30 instances). PABFD takes about $1$\,ms per instance.}
+\label{tab:runtime}
+\scriptsize
+\setlength{\tabcolsep}{5pt}
+{\begin{tabular}{rcccccc}
+\toprule
+$N$ & MO-ADE & MOEA/D & NSGA-II & MOGWO & MODE & RK-Random \\
+\midrule
+100 & 0.28 & 0.30 & 0.09 & 0.07 & 0.09 & 0.02 \\
+200 & 0.33 & 0.36 & 0.12 & 0.11 & 0.13 & 0.04 \\
+400 & 0.46 & 0.49 & 0.18 & 0.21 & 0.27 & 0.09 \\
+600 & 0.64 & 0.65 & 0.28 & 0.34 & 0.46 & 0.17 \\
+800 & 0.84 & 0.90 & 0.45 & 0.55 & 0.71 & 0.30 \\
+1{,}000 & 1.10 & 1.09 & 0.67 & 0.82 & 1.02 & 0.51 \\
+1{,}200 & 1.35 & 1.40 & 0.99 & 1.17 & 1.34 & 0.79 \\
+1{,}500 & 1.80 & 1.85 & 1.54 & 1.75 & 1.81 & 1.32 \\
+1{,}800 & 2.33 & 2.32 & 2.12 & 2.30 & 2.31 & 1.91 \\
+2{,}000 & 2.70 & 2.68 & 2.53 & 2.69 & 2.66 & 2.29 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+To test behaviour beyond $2{,}000$ VMs, the cluster was replicated to $M = 1{,}000$ and $M = 2{,}000$ PMs with the same class proportions, and five instances were generated with $N = 4{,}000$ and $N = 8{,}000$ VMs, which keeps the load at $86\%$ of CPU capacity and raises the decision dimension to $D = 16{,}000$. Table~\ref{tab:large} reports hypervolume, lowest power, fewest servers and runtime.
+
+\begin{table}[!h]
+\centering
+\caption{Larger infrastructures: mean over five instances. HV normalised over the five methods shown.}
+\label{tab:large}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+{\begin{tabular}{llccccc}
+\toprule
+$(N, M)$ & Metric & MO-ADE & MOEA/D & NSGA-II & MODE & PABFD \\
+\midrule
+$(4{,}000{,} 1{,}000)$ & HV & \textbf{1.0556} & 0.9822 & 0.1280 & 0.5761 & 0.0907 \\
+ & Min.\ power (kW) & 258.28 & 258.49 & 267.05 & 261.63 & \textbf{258.24} \\
+ & Min.\ PMs & \textbf{886.0} & 888.6 & 956.0 & 913.8 & 910.2 \\
+ & Time (s) & 8.4 & 7.9 & 8.1 & 8.6 & 0.043 \\
+\midrule
+$(8{,}000{,} 2{,}000)$ & HV & \textbf{1.0260} & 0.9987 & 0.0754 & 0.4932 & 0.0961 \\
+ & Min.\ power (kW) & 514.99 & 515.06 & 535.32 & 523.74 & \textbf{513.94} \\
+ & Min.\ PMs & 1770.6 & \textbf{1770.4} & 1931.0 & 1840.4 & 1812.0 \\
+ & Time (s) & 29.9 & 29.5 & 31.4 & 32.0 & 0.015 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+MO-ADE keeps the highest hypervolume at both sizes (1.0556 against 0.9822 for MOEA/D-DE at $4{,}000$ VMs, and 1.0260 against 0.9987 at $8{,}000$ VMs), and NSGA-II and MODE fall further behind. At this load the raw objectives of the best methods converge: the lowest power found by MO-ADE, MOEA/D-DE and PABFD differs by less than $0.3\%$, PABFD's single placement is marginally the lowest-power one, and MO-ADE and MOEA/D-DE return placements with $22$ to $42$ fewer active servers than PABFD. The advantage of the front at saturation therefore lies in the server count and in the spread of alternatives it offers rather than in power. Runtime grows with $NM$ as Eq.~\eqref{eq:totalcost} predicts: one MO-ADE run takes 8.4\,s at $(4{,}000, 1{,}000)$ and 29.9\,s at $(8{,}000, 2{,}000)$, within $7\%$ of MOEA/D-DE and NSGA-II, on a single thread. Because the $N_P$ decoder calls of a generation are independent, they can be distributed across cores without changing the algorithm. Figure~\ref{fig:runtime} places all twelve problem sizes on one log--log scale: above $N \times M \approx 10^{6}$ the curves of all population-based methods merge with that of pure decoding, and a least-squares fit to MO-ADE over the six largest sizes has slope $0.91$, consistent with the linear dependence on $NM$ predicted by Eq.~\eqref{eq:totalcost}.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.68\linewidth]{Figure10_runtime.pdf}
+  \caption{Wall-clock time per run against problem size $N\times M$, from $100$ VMs on $500$ PMs to $8{,}000$ VMs on $2{,}000$ PMs (single thread). The dashed line is a least-squares fit to the six largest MO-ADE points (slope $0.91$).}
+  \label{fig:runtime}
+\end{figure}
+\par}
+
+\subsection{Robustness of the Returned Placements to Demand Fluctuation}
+\label{subsec:robustness}
+
+{A static placement is computed from nominal demands, but VMs do not consume exactly what they request. Robust formulations such as $\Gamma$-robust consolidation~\cite{han2025robust} build this uncertainty into the constraints; here we instead measure the exposure of each returned placement after the fact, so that the front itself can be inspected for robustness. To measure what each placement exposes an operator to, the CPU demand of every VM was multiplied by an independent log-normal factor with mean $1$ and standard deviation $0.2$, in $200$ scenarios per instance, with the same scenarios for every method. A host whose perturbed CPU load exceeds its capacity is counted as overloaded, a direct proxy for an SLA violation, and the number of VMs that must be migrated to clear the overload, removing the largest VMs first, is counted as the migration demand. Table~\ref{tab:robust} reports both for the lowest-power placement of MO-ADE, MOEA/D-DE and NSGA-II, for the lowest-imbalance placement of MO-ADE, and for PABFD.
+
+\begin{table}[!htbp]
+\centering
+\caption{Exposure under $\pm 20\%$ CPU-demand fluctuation ($200$ scenarios, $30$ instances): percentage of active hosts overloaded and number of VM migrations needed to clear the overload, per scenario.}
+\label{tab:robust}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+{\begin{tabular}{r cc cc cc cc cc}
+\toprule
+ & \multicolumn{2}{c}{\makecell{MO-ADE\\min $f_1$}} & \multicolumn{2}{c}{\makecell{MO-ADE\\min $f_2$}} & \multicolumn{2}{c}{\makecell{MOEA/D\\min $f_1$}} & \multicolumn{2}{c}{\makecell{NSGA-II\\min $f_1$}} & \multicolumn{2}{c}{PABFD} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(lr){10-11}
+$N$ & OL (\%) & Migr. & OL (\%) & Migr. & OL (\%) & Migr. & OL (\%) & Migr. & OL (\%) & Migr. \\
+\midrule
+100 & 30.1 & 6.3 & 2.4 & 1.3 & 29.2 & 6.3 & 0.3 & 0.2 & 24.5 & 8.6 \\
+600 & 32.6 & 42.5 & 5.2 & 15.2 & 32.9 & 43.5 & 2.7 & 8.2 & 25.7 & 52.4 \\
+1{,}200 & 34.1 & 89.6 & 10.6 & 46.1 & 33.8 & 89.6 & 10.3 & 43.0 & 35.2 & 111.3 \\
+2{,}000 & 35.0 & 154.6 & 26.7 & 127.0 & 35.2 & 156.1 & 27.3 & 128.7 & 39.7 & 180.8 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Three observations follow. First, the tightest packings of every method are exposed: about a third of the active hosts in the lowest-power placements of MO-ADE and MOEA/D-DE overload under a $20\%$ fluctuation, because consolidation removes the slack that would absorb it. Second, MO-ADE's lowest-power placement still needs fewer migrations than PABFD at every scale (154.6 against 180.8 per scenario at $N = 2{,}000$) while drawing less power, which is consistent with its use of fewer but larger hosts: on the first instance at $N = 200$, $31$ of the $42$ hosts in its lowest-power placement are of Types~2 and~3, whereas all $71$ hosts opened by PABFD are of Type~1, and the relative fluctuation of an aggregate of many VMs is smaller. Third, and most important for the formulation, the most balanced placement on the same MO-ADE front cuts the overloaded fraction to 2.4\% at $N = 100$ and 5.2\% at $N = 600$, with 1.3 and 15.2 migrations, at the price of higher power (11.26\,kW against 6.26\,kW at $N = 100$). This is the headroom that $f_2$ rewards. The front therefore lets an operator choose, from one optimisation run, between the lowest energy and a placement with an SLA margin; NSGA-II's lowest-power placements show low exposure only because they leave many more servers switched on, up to three times as many as MO-ADE at light load. Migration cost, response time and interference require a dynamic runtime model and remain outside the scope of this static study, but these proxies show that the trade-off recorded by the front is operationally meaningful.
+
+Table~\ref{tab:robust} reports only two members of each front. Figure~\ref{fig:robust} evaluates every archived placement of MO-ADE and MOEA/D-DE on the first ten instances at three scales under the same $200$ demand scenarios. Each front traces a smooth exchange between power and overload exposure, and at $N = 200$ and $N = 1{,}000$ the MO-ADE archive contains, in every one of the ten instances, placements that both draw less power than PABFD and overload fewer hosts ($93$ of $274$ archive members at $N = 200$, $129$ of $358$ at $N = 1{,}000$). At $N = 2{,}000$ the whole front lies within $-0.4\%$ to $+5.5\%$ of PABFD's power while overloading $23$--$36\%$ of the active hosts against $40\%$ for PABFD, and such jointly better placements still occur in seven of the ten instances.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{Figure11_robust_tradeoff.pdf}
+  \caption{Power (relative to PABFD) against overload exposure under $\pm 20\%$ CPU-demand fluctuation for every archived placement of MO-ADE and MOEA/D-DE (ten instances per scale, $200$ scenarios each). Stars mark PABFD; points to the left of and below a star are better on both criteria.}
+  \label{fig:robust}
+\end{figure}
+\par}
+
+\subsection{Workload Families}
+\label{subsec:families}
+
+{The uniform demand model is one of many possible profiles. To test whether the ranking depends on it, two further families were generated with the same mean CPU demand of $525$ MIPS: a \emph{bimodal} family in which half of the VMs are CPU-intensive ($650$--$850$ MIPS, $1$ GB) and half are memory-intensive ($200$--$400$ MIPS, $3$--$4$ GB), which stresses the CPU--memory balance measured by $f_2$; and a \emph{heavy-tailed} family with log-normal CPU and memory demands clipped to the same ranges, in which a few large VMs dominate packing. Ten instances were run at $N = 400$, $1{,}000$ and $1{,}800$. Table~\ref{tab:families} reports the hypervolume.
+
+\begin{table}[!htbp]
+\centering
+\caption{Mean hypervolume on two further workload families (ten instances per scale; best in bold).}
+\label{tab:families}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+{\begin{tabular}{llcccccc}
+\toprule
+Family & $N$ & MO-ADE & MOEA/D & NSGA-II & MOGWO & MODE & PABFD \\
+\midrule
+Bimodal & 400 & $\mathbf{1.1142}$ & $1.0743$ & $0.0524$ & $0.1221$ & $0.2921$ & $0.0528$ \\
+ & 1{,}000 & $\mathbf{1.0469}$ & $0.9978$ & $0.0622$ & $0.1197$ & $0.2065$ & $0.0559$ \\
+ & 1{,}800 & $\mathbf{1.0452}$ & $0.9874$ & $0.1575$ & $0.8020$ & $0.3657$ & $0.0498$ \\
+\midrule
+Heavy-tailed & 400 & $\mathbf{1.0954}$ & $1.0779$ & $0.1269$ & $0.1913$ & $0.3213$ & $0.0739$ \\
+ & 1{,}000 & $\mathbf{0.9685}$ & $0.9655$ & $0.0800$ & $0.1695$ & $0.2208$ & $0.0766$ \\
+ & 1{,}800 & $\mathbf{1.0280}$ & $1.0169$ & $0.0991$ & $0.4461$ & $0.3330$ & $0.0836$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+MO-ADE has the highest mean hypervolume in all six family--scale cells. On the bimodal family, where the CPU--memory complementarity of VMs matters most, its advantage over MOEA/D-DE is clearer than on the uniform family: it is higher on 27 of 30 instances (Wilcoxon $p = 1.4 \times 10^{-4}$). On the heavy-tailed family, in which a few large VMs constrain the packing, the two are close (18 of 30, $p = 0.12$, not significant). NSGA-II, MOGWO, MODE and PABFD remain far behind on both. The ranking of Section~\ref{subsec:hv_results} is therefore not an artefact of the uniform demand model.
+\par}
+
+\subsection{Sensitivity to the Decoder Constants}
+\label{subsec:sensitivity}
+
+{The decoder contains three fixed constants: the active-tier tie-breaker $a$ in Eq.~\eqref{eq:repairactive}, the idle-tier capacity penalty $b$ in Eq.~\eqref{eq:repairidle}, and the $\epsilon$ in Eq.~\eqref{eq:wastage_j}. Because they are fixed, a reader may suspect that they act as hidden weights. Each was varied in turn, $a \in \{0, 0.1, 0.5\}$, $b \in \{0, 0.01, 0.1\}$ and $\epsilon \in \{10^{-6}, 10^{-3}\}$, and MO-ADE, MOEA/D-DE, NSGA-II, MODE and PABFD were run on five instances at $N = 200$, $1{,}000$ and $2{,}000$ under each setting. Table~\ref{tab:sens} reports the hypervolume of MO-ADE and its rank among the five methods.
+
+\begin{table}[!htbp]
+\centering
+\caption{Sensitivity to the decoder constants: mean hypervolume of MO-ADE (normalised over five methods under the same setting) and its mean rank among the five, five instances per scale. The default setting is $a = 0.1$, $b = 0.01$, $\epsilon = 10^{-6}$.}
+\label{tab:sens}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+{\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{$N = 200$} & \multicolumn{2}{c}{$N = 1{,}000$} & \multicolumn{2}{c}{$N = 2{,}000$} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Setting & HV & Rank & HV & Rank & HV & Rank \\
+\midrule
+Default ($a{=}0.1$, $b{=}0.01$, $\epsilon{=}10^{-6}$) & $1.1453$ & $1.4$ & $0.9712$ & $1.4$ & $1.0618$ & $1.0$ \\
+$a = 0$ & $1.2126$ & $1.0$ & $1.0078$ & $1.8$ & $1.0894$ & $1.0$ \\
+$a = 0.5$ & $1.0616$ & $1.2$ & $0.7774$ & $2.0$ & $1.0199$ & $1.0$ \\
+$b = 0$ & $1.1453$ & $1.4$ & $0.9712$ & $1.4$ & $1.0618$ & $1.0$ \\
+$b = 0.1$ & $1.1453$ & $1.4$ & $0.9712$ & $1.4$ & $1.0618$ & $1.0$ \\
+$\epsilon = 10^{-3}$ & $1.1485$ & $1.2$ & $0.9819$ & $1.4$ & $1.0587$ & $1.0$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+The constant $b$ has no effect at all: with the server classes of Table~\ref{tab:instances}, a Type~1 host minimises the score of Eq.~\eqref{eq:repairidle} for every $b \in [0, 0.1]$, so every run is identical to the default. The constants $a$ and $\epsilon$ change the absolute values but not the overall picture. Under every setting MO-ADE ranks first or second among the five methods, with MOEA/D-DE as the only competitor, and it leads at $N = 200$ and $N = 2{,}000$ in every setting, while at $N = 1{,}000$, the scale range at which the main grid found the two indistinguishable, their means differ by at most $0.011$ in every setting except one. The one setting that moves the comparison materially is $a = 0.5$ at $N = 1{,}000$, where the tie-breaker becomes large enough to override the imbalance term of Eq.~\eqref{eq:repairactive} and MOEA/D-DE gains a clear lead. Setting $a = 0$ raises MO-ADE's normalised hypervolume at all three scales, so the default value was not chosen in MO-ADE's favour.
+\par}
+
+\begin{table}[!htbp]
+\centering
+\caption{Overall performance at a glance ($M = 500$ PMs, $300$ instances). HV and IGD are means over the ten scales; rank is the pooled Friedman mean rank with $1$ best (i.e.\ $7$ minus the rank of Table~\ref{tab:stat_tests}); savings are relative to PABFD for the lowest-power and fewest-server placement in the archive.}
+\label{tab:overview}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\renewcommand{\arraystretch}{1.12}
+{\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+ & & & & \makecell{Best HV\\scales} & \multicolumn{2}{c}{\makecell{Power saving\\vs.\ PABFD (\%)}} & \makecell{Fewer PMs\\at $N{=}100$ (\%)} & \makecell{Time at\\$N{=}2{,}000$ (s)} \\
+\cmidrule(lr){6-7}
+Method & HV $\uparrow$ & IGD $\downarrow$ & Rank $\downarrow$ & /10 & $N{=}100$ & $N{=}1{,}000$ & & \\
+\midrule
+\rowcolor{fBlueT}\textbf{MO-ADE} & $\mathbf{1.0379}$ & $\mathbf{0.0436}$ & $\mathbf{1.27}$ & $\mathbf{9}$ & $\mathbf{20.6}$ & $\mathbf{7.8}$ & $\mathbf{41.0}$ & 2.70 \\
+MOEA/D-DE & 1.0194 & 0.0484 & 1.73 & 1 & 19.4 & 7.5 & 39.5 & 2.68 \\
+MODE & 0.3056 & 0.3876 & 3.32 & 0 & $-28.9$ & $-18.3$ & $-41.8$ & 2.66 \\
+MOGWO & 0.2738 & 0.4668 & 3.68 & 0 & $-53.1$ & $-20.9$ & $-83.3$ & 2.69 \\
+NSGA-II & 0.0980 & 0.6330 & 5.37 & 0 & $-62.4$ & $-25.9$ & $-100.6$ & 2.53 \\
+PABFD & 0.0737 & 0.9162 & 5.62 & 0 & 0.0 & 0.0 & 0.0 & 0.001 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Summary of Experimental Findings.}
+Table~\ref{tab:overview} condenses the main comparison into one view.
+{Collectively, the experimental evaluation on $M = 500$ heterogeneous PMs across $100$ to $2{,}000$ VMs ($30$ runs per scale), extended to $8{,}000$ VMs on $2{,}000$ PMs, establishes the following:
+\begin{enumerate}
+    \item \textbf{Capacity-feasible placements:} the decoder enforces host CPU and memory limits in every evaluated solution of every method, and no VM was left unplaced.
+    \item \textbf{Best overall quality:} MO-ADE attains the highest mean hypervolume (1.0379) and the lowest mean IGD (0.0436) of six methods, and the best mean rank in both the pooled and the blocked analysis. It is significantly better than MODE, MOGWO, NSGA-II and PABFD at every scale, and better than MOEA/D-DE on 220 of $300$ instances (pooled Holm-adjusted $p = 5.93 \times 10^{-21}$), with the two indistinguishable at $N = 800$--$1{,}500$.
+    \item \textbf{Operational gains:} MO-ADE's archive contains a placement that dominates PABFD on all three objectives in 282 of $300$ instances, with up to 20.6\% lower power and 41\% fewer servers.
+    \item \textbf{Mechanism:} decomposition-guided acceptance and feedback-driven parameter adaptation account for the gains, the former also removing the sparsity of parent-only acceptance; the choice between success-history and jDE adaptation, and the operator adaptation, have small or non-significant effects.
+    \item \textbf{Decoder role:} random keys decoded by the same procedure reach a small fraction of MO-ADE's hypervolume, so the search, not the repair rule, produces the result; the encoding is local in objective space at every scale.
+    \item \textbf{Robustness:} the same front spans placements from the lowest power to placements with a substantially lower overload exposure under demand fluctuation.
+\end{enumerate}
+\par}
+
+\subsection{Limitations and Future Directions}
+\label{subsec:limitations}
+
+\textbf{Static Workload Model.}
+The current formulation assumes static
+workload snapshots in which VM resource
+demands are fixed at placement time.
+This assumption is consistent with the
+initial placement phase of cloud resource
+management but does not capture the
+dynamic resource consumption changes
+that occur during VM execution.
+Extensions to dynamic consolidation
+with live migration would require an
+explicit model of migration cost and
+a runtime monitoring mechanism, both
+of which are beyond the scope of the
+present study. The demand-perturbation analysis of Section~\ref{subsec:robustness} quantifies the exposure of the static placements, but it does not replace an online re-optimisation loop, and the adaptation of MO-ADE operates within one optimisation run rather than across changing workloads.
+
+\textbf{Linear Power Model.}
+The adopted linear power model follows
+the standard formulation widely used
+in cloud data center simulation studies
+\cite{Beloglazov2012,fan2007power}
+and provides a tractable and reproducible
+baseline for comparative evaluation.
+However, real server power profiles can
+exhibit nonlinear behavior, particularly
+at low and high utilization extremes
+\cite{barroso2007case}. Extending MO-ADE
+to nonlinear or empirically measured
+power curves, such as those available
+from the SPECpower benchmark suite,
+represents a direction for future
+investigation. The decoder and the objectives require no structural change for this: Eq.~\eqref{eq:pm_power_moade} is evaluated once per host and can be replaced by a measured, piecewise-linear curve.
+
+\textbf{Infrastructure Diversity.}
+The experimental evaluation uses three server classes, replicated to $1{,}000$ and $2{,}000$ hosts in the scalability study.
+Real hyperscale data centers may deploy
+a broader variety of server generations
+and hardware types, including GPU nodes,
+high-memory servers, and storage-optimized
+hosts. Extending the physical machine
+model to a wider range of configurations
+would strengthen the generalizability
+of the experimental findings.
+
+\textbf{Bandwidth and SLA Metrics.}
+Network bandwidth utilization is not modelled: neither the generated instances nor the decoder carries bandwidth demands, so bandwidth is neither a feasibility constraint nor an optimization objective in the present study. SLA violation and migration demand are evaluated only through the overload and migration proxies of Section~\ref{subsec:robustness}; response time and VM interference require a runtime performance model and are not evaluated. Incorporating these
+metrics into a dynamic evaluation
+framework with workload fluctuations
+and runtime monitoring represents
+an important direction for future work.
+
+\textbf{Reliability at the Load Transition.} At $N = 1{,}500$ MO-ADE stalls in a minority of runs: in six of the $30$ instances its archive stays at a higher server count than MOEA/D-DE reaches, which lowers its mean and raises its standard deviation at that scale. These runs coincide with the scale at which the repair cascade of Section~\ref{subsec:locality} begins, and the jDE variant of the ablation attains a higher mean at that scale ($0.7059$ against $0.6676$, Table~\ref{tab:ablation}). A restart or a diversity trigger when the memories collapse is the obvious remedy and is left for future work.
+
+\textbf{Budget and Generality.} All methods received the same small budget of $2{,}440$ decoder calls. The ranking at much larger budgets, at which MOEA/D-DE's faster early convergence matters less and the late improvement of MO-ADE more, has not been established. MO-ADE's control settings were fixed on a separate calibration set and not tuned on the evaluation instances, but they were calibrated on this benchmark family only.
+
+\textbf{Indicator Dependence.}
+The reference front used for the IGD check is the non-dominated union of the six methods' own archives, not a known true Pareto front, so IGD measures proximity to the best front found in this study rather than to the optimum; a benchmark with a known front would be needed to separate the two. Hypervolume remains the primary indicator throughout.
+
+\textbf{Statistical Power and Scale Dependence.} The pooled and blocked analyses of Section~\ref{subsec:statistical_tests} answer different questions and differ in power. Pooling the $300$ instances resolves small but consistent differences and treats every instance as a unit; blocking by scale weights each of the ten scales equally and cannot return a two-sided $p$ below $1.9531 \times 10^{-3}$. Where the two disagree, as they do against MOEA/D-DE, we report both: the advantage is significant per instance and consistent in sign across nine of ten scales, but not significant over the ten scale means. The evaluation also rests on a single instance generator with $30$ runs per scale, complemented by two further families with ten runs per scale; a wider family of generators or more runs per scale would sharpen both tests.
+
+\textbf{Workload Traces and Simulation
+Platforms.}
+Validation using real workload traces
+--- such as the publicly released Google
+and Azure cluster traces --- would provide
+stronger evidence
+of MO-ADE's performance under practical
+demand patterns. The bimodal and heavy-tailed families of Section~\ref{subsec:families} probe the sensitivity to the demand distribution, but they are synthetic. Similarly, porting
+MO-ADE to established cloud simulation
+platforms such as CloudSim
+\cite{Calheiros2011} would improve
+reproducibility and facilitate
+comparison with a broader range
+of placement algorithms implemented
+in those environments. The released implementation separates the decoder and the objectives from the search, which is the interface such a port requires.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+{This paper presented \textbf{MO-ADE}, a multi-objective adaptive differential evolution framework for virtual machine placement in heterogeneous cloud data centers. Its central idea is to give a multi-objective DE the quantitative feedback that adaptive DE needs: by decomposing the tri-objective problem into normalised Tchebycheff subproblems, every trial receives a credit equal to the improvement it produces on the neighbouring subproblems it replaces, and that single credit drives the success-history adaptation of $F$ and $CR$, the selection between \texttt{DE/\allowbreak rand/1} and \texttt{DE/\allowbreak current-to-pbest/1}, and the choice of a subproblem-specific guide. A dual-segment random-key encoding and a deterministic capacity-preserving decoder make every evaluated vector a feasible placement, and an external archive returns the trade-off between power consumption ($f_1$), CPU--memory residual imbalance ($f_2$) and active server count ($f_3$).
+
+On $300$ instances from $100$ to $2{,}000$ VMs on $500$ heterogeneous servers, with an identical budget of $2{,}440$ decoder calls for every population-based method, MO-ADE attained the highest mean hypervolume (1.0379) and the lowest mean IGD (0.0436) of six methods, and the best mean rank in both the per-instance and the per-scale analysis. It was significantly better than fixed-parameter MODE, MOGWO, NSGA-II and PABFD at every scale, and better than MOEA/D-DE on 220 of $300$ instances (Holm-adjusted $p = 5.93 \times 10^{-21}$), with the two statistically indistinguishable at $800$--$1{,}500$ VMs and the per-scale test not significant. Operationally, its archive contained a placement that dominated PABFD on all three objectives in 282 of $300$ instances, with up to 20.6\% lower power and 41\% fewer active servers, and the same front contained balanced placements that cut the share of overloaded hosts under a $\pm 20\%$ demand fluctuation from about one third to 2.4\% at light load. The advantage held on bimodal and heavy-tailed workloads and at $4{,}000$ and $8{,}000$ VMs on $1{,}000$ and $2{,}000$ servers, at a runtime overhead of about 18\% over pure decoding.
+
+The supplementary analyses explain where the gains come from. Decomposition-guided acceptance is the largest single contribution and also removes the sparse fronts that parent-only acceptance produces; feedback-driven parameter adaptation is the second; the specific adaptation scheme and the operator adaptation matter much less, and jDE self-adaptation is an equally valid choice. Random keys passed through the same decoder reach only a small fraction of MO-ADE's hypervolume, so the search rather than the repair rule produces the result, and the encoding is local in objective space at every scale. MO-ADE is therefore best read as a feasibility-guaranteed, self-tuning placement optimiser that removes the need to hand-set $F$ and $CR$ for each scale and returns a dense front from which an operator can choose between the lowest energy and a margin for demand fluctuation. Its main open issues are occasional stalls at the transition to high load, the static workload model, and validation on real traces and in a simulator such as CloudSim, which the released implementation is structured to support.
+\par}
+
+\section*{CRediT authorship contribution statement}
+\textbf{Sara AbdElhalim:} Conceptualization, Methodology, Software, Validation, Formal analysis, Investigation, Writing -- original draft. \textbf{Mohamed Arafa:} Supervision, Writing -- review \& editing. \textbf{Hany El-Ghaish:} Supervision, Conceptualization, Writing -- review \& editing.
+
+\section*{Declaration of competing interest}
+The authors declare that they have no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\section*{Data availability}
+The implementation of MO-ADE and of all baselines, the decoder, the instance generator with the seeds used here, and the raw per-instance archives underlying every table and figure are released in a public repository: [repository URL to be inserted].
+
+\bibliographystyle{elsarticle-num}
+\bibliography{cas-refs}
+
+\end{document}
