@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the accompanying paper."
+title: "MO-ADE: Improvement-Credited Adaptive Differential Evolution for Multi-Objective Virtual Machine Placement in Heterogeneous Cloud Data Centers"
+authors:
+  - family-names: AbdElhalim
+    given-names: Sara
+    affiliation: "Department of Computer and Automatic Control, Faculty of Engineering, Tanta University"
+  - family-names: Arafa
+    given-names: Mohamed
+    affiliation: "Department of Computer and Automatic Control, Faculty of Engineering, Tanta University"
+  - family-names: El-Ghaish
+    given-names: Hany
+    affiliation: "Department of Computer and Automatic Control, Faculty of Engineering, Tanta University"
+license: MIT
+version: "1.0.0"
+date-released: "2026-12-11"
